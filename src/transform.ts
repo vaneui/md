@@ -47,6 +47,14 @@ function textContent(node: RenderableTreeNode): string {
   return typeof content === "string" ? content : "";
 }
 
+/** Whether `node` holds a link: an `a` tag, or any tag with an `href` (the link renderer, `MdLink` by default). */
+function containsLink(node: RenderableTreeNode): boolean {
+  if (Array.isArray(node)) return node.some(containsLink);
+  if (!Markdoc.Tag.isTag(node)) return false;
+  if (node.name === "a" || node.attributes?.href !== undefined) return true;
+  return (node.children as RenderableTreeNode[]).some(containsLink);
+}
+
 /** Everything but letters, combining marks and digits of any script, `_`, whitespace and `-`. */
 const NOT_SLUG_CHARACTER = /[^\p{L}\p{M}\p{N}_\s-]/gu;
 
@@ -76,7 +84,9 @@ export interface HeadingAnchorsOptions {
   slug?: (text: string) => string;
   /**
    * When true, wrap the heading's content in a plain `<a href="#id">` so the
-   * heading itself is clickable. Default false. Consumers that need a framework
+   * heading itself is clickable. A heading that already holds a link keeps its
+   * content as it is and gets only the id, since links cannot nest. Default
+   * false. Consumers that need a framework
    * link (for example `next/link`) or custom styling should keep their own
    * heading renderer instead of enabling this.
    */
@@ -86,7 +96,7 @@ export interface HeadingAnchorsOptions {
 /**
  * Add a slug `id` to heading tags that lack one, derived from their text
  * (inline code included), and optionally wrap the heading content in a
- * self-anchor. An id is used once per document: a repeated slug gets `-1`,
+ * self-anchor (not when the heading holds a link). An id is used once per document: a repeated slug gets `-1`,
  * `-2` and so on, counting the ids headings already carry. A heading whose
  * slug is empty gets no id. Targets the default heading renderer name
  * (`MdHeading`) unless `name` is given.
@@ -121,7 +131,8 @@ export function headingAnchors(options: HeadingAnchorsOptions = {}): MdTransform
         id = unique(base);
         tag.attributes.id = id;
       }
-      if (link && id) {
+      // A link inside the self-anchor would nest <a> in <a>, which the HTML parser splits apart.
+      if (link && id && !containsLink(tag.children as RenderableTreeNode)) {
         tag.children = [new Markdoc.Tag("a", { href: `#${id}` }, tag.children as RenderableTreeNode[])];
       }
     });

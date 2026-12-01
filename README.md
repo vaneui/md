@@ -479,7 +479,7 @@ import { Md, headingAnchors } from "@vaneui/md";
 
 The slug is lower case, drops punctuation and turns whitespace and `_` into `-`. It keeps the letters and digits of every script. An id is used once per document: repeats are numbered, counting the ids headings already carry (`## Title {% #my-id %}`). A heading with nothing left to slug (only punctuation or emoji) gets no id.
 
-It accepts `{ slug, link, name }`. Pass `slug` to match your own anchor convention (for example a docs site whose table of contents computes ids a specific way; repeats of the slug it returns are still numbered), `link: true` to wrap each heading in a plain `<a href="#id">`, and `name` when you render headings under a non-default component name.
+It accepts `{ slug, link, name }`. Pass `slug` to match your own anchor convention (for example a docs site whose table of contents computes ids a specific way; repeats of the slug it returns are still numbered), `link: true` to wrap each heading in a plain `<a href="#id">` (a heading that holds a link of its own keeps only the id, since links cannot nest), and `name` when you render headings under a non-default component name.
 
 ```tsx
 <Md content={md} transform={headingAnchors({ slug: myToId, link: true })} />

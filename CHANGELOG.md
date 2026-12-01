@@ -36,6 +36,10 @@ the release commit.
   of the document. At that nesting level the Markdown tokenizer skipped every line left, with
   no error. A tag that would open the hundredth level is now read as a paragraph, where it ends
   with the paragraph, and the Markdown after it renders. Up to 99 open tags parse as before.
+- `headingAnchors({ link: true })` no longer nests a link in a link. A heading that held a
+  link, such as `## See the [docs](/docs) page`, had its whole content wrapped in the
+  self-anchor, and the browser split the two links apart. Such a heading now gets only its id;
+  headings without a link are wrapped as before.
 
 ## 1.4.3
 
