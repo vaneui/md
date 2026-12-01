@@ -5,6 +5,16 @@ import type { MdRendererProps } from "../../rendererTheme";
 import { renderSpec } from "../../spec";
 import { MdError } from "../errors/MdError";
 
+// Every code block, whatever renders it, scrolls sideways inside one focusable box: a line wider
+// than the block scrolls there instead of widening the page (on a phone too), and tabIndex lets a
+// keyboard user scroll it. The grid column is as wide as the box or as the longest line, whichever
+// is wider, so a highlighter's background runs under the whole line when it scrolls.
+const scroller: React.CSSProperties = {
+  display: "grid",
+  gridTemplateColumns: "minmax(max-content, 1fr)",
+  overflowX: "auto",
+};
+
 const renderCodeBlock = (
   content: string,
   language: string | undefined,
@@ -13,13 +23,15 @@ const renderCodeBlock = (
   highlight?: HighlightFn,
 ) => (
   <Card {...fenceProps} {...rest}>
-    {highlight ? (
-      highlight(content, language)
-    ) : (
-      <pre style={{ margin: 0, fontFamily: "monospace", fontSize: "0.875rem" }}>
-        <code className={language ? `language-${language}` : ""}>{content}</code>
-      </pre>
-    )}
+    <div style={scroller} tabIndex={0}>
+      {highlight ? (
+        highlight(content, language)
+      ) : (
+        <pre style={{ margin: 0, fontFamily: "monospace", fontSize: "0.875rem" }}>
+          <code className={language ? `language-${language}` : ""}>{content}</code>
+        </pre>
+      )}
+    </div>
   </Card>
 );
 

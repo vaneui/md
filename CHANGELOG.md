@@ -15,6 +15,14 @@ the release commit.
   Card, so a quoted paragraph shrank from 16px to 14px and a quoted `##` heading from 26px to
   20px. The quote's blocks now sit in a `display: contents` wrapper inside the Card: they keep
   the Card's gap and direction and their page sizes.
+- A code block no longer widens the page when a line is wider than the block, on a phone for
+  example. A fence without a highlighter, and Shiki's output for a language it has loaded, did
+  not scroll, so a 390px page became 924px or 1051px wide. Every code block, whatever renders
+  it (no highlighter, `prismHighlighter`, `shikiHighlighter` or your own `highlight`), now sits
+  in one box that scrolls sideways and takes keyboard focus, and the code inside is laid out at
+  least as wide as the box, so a highlighter's background runs under the whole line. The
+  `<pre>` of the Prism and Shiki adapters no longer scrolls or takes focus itself, so the block
+  is one tab stop.
 
 ## 1.4.3
 
