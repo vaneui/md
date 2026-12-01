@@ -8,6 +8,14 @@ the release commit.
 
 ## Unreleased
 
+### Fixed
+
+- A quote reads at the size of the text around it with `@vaneui/ui` 1.8. From 1.8 a `Title`,
+  `Text` or `List` placed directly in a Card is set at a smaller panel size, and a quote is a
+  Card, so a quoted paragraph shrank from 16px to 14px and a quoted `##` heading from 26px to
+  20px. The quote's blocks now sit in a `display: contents` wrapper inside the Card: they keep
+  the Card's gap and direction and their page sizes.
+
 ## 1.4.3
 
 `2026-11-22`
