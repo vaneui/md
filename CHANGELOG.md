@@ -28,6 +28,14 @@ the release commit.
   the `style` and the components on the `className`, and the fence parser's error handling
   did not cover the render. `style` now passes only as a map and `className` only as text, a
   list joined with spaces; any other value is dropped, with or without a sanitize policy.
+- Emphasis nested thousands of levels deep, such as `**` repeated 2,000 times around a word
+  (8KB), no longer stops the render with a stack overflow (`RangeError: Maximum call stack size
+  exceeded`), also with `untrustedPreset`. Emphasis nested more than 100 levels deep now shows
+  as the characters that wrote it (`**`, `_`, `~~`); up to 100 levels parse as before.
+- A hundred block tags left open, each alone on its line (`{% a %}`), no longer drop the rest
+  of the document. At that nesting level the Markdown tokenizer skipped every line left, with
+  no error. A tag that would open the hundredth level is now read as a paragraph, where it ends
+  with the paragraph, and the Markdown after it renders. Up to 99 open tags parse as before.
 
 ## 1.4.3
 

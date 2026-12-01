@@ -76,6 +76,114 @@ export function guardInlineNesting<T extends object>(tokenizer: T): T {
   return tokenizer;
 }
 
+/** The parts of the Markdown tokenizer's block state that the block guard reads and restores. */
+interface BlockState {
+  level: number;
+  line: number;
+  tokens: Array<{ type?: unknown; nesting?: unknown }>;
+  md?: { options?: { maxNesting?: number } };
+}
+
+type BlockRule = (state: BlockState, startLine: number, endLine: number, silent: boolean) => boolean;
+
+interface BlockRuler {
+  __rules__?: Array<NamedRule & { alt?: unknown }>;
+  at?(name: string, fn: BlockRule, options?: { alt?: string[] }): void;
+}
+
+/** The name Markdoc registers its block tag rule (a tag alone on its lines) under. */
+const BLOCK_TAG_RULE = "annotations";
+
+/**
+ * Keeps unclosed block tags from reaching the tokenizer's nesting limit.
+ *
+ * Every opening tag alone on its line (`{% a %}`) raises the block nesting
+ * level until it is closed. Once the level reaches the limit (100), the
+ * Markdown tokenizer skips every line that is left, so a hundred unclosed
+ * block tags dropped the rest of the document without an error.
+ *
+ * The block tag rule is wrapped so that it does not open a tag that would
+ * reach the limit: the line is read as a paragraph instead, where it is an
+ * inline tag that ends with the paragraph. Up to 99 open tags parse as before.
+ * As with `guardInlineNesting`, a tokenizer of another shape is returned
+ * unguarded.
+ */
+export function guardBlockNesting<T extends object>(tokenizer: T): T {
+  try {
+    const ruler = (tokenizer as { parser?: { block?: { ruler?: BlockRuler } } }).parser?.block?.ruler;
+    const rule = ruler?.__rules__?.find((entry) => entry?.name === BLOCK_TAG_RULE);
+    const original = rule?.fn;
+    if (!ruler || typeof ruler.at !== "function" || typeof original !== "function") return tokenizer;
+    const tagRule = original as BlockRule;
+    const alt = Array.isArray(rule?.alt) ? (rule.alt as string[]) : [];
+    // `at` replaces the rule's `alt` list too: keep it, so a tag still ends a paragraph or a quote.
+    ruler.at(BLOCK_TAG_RULE, (state, startLine, endLine, silent) => {
+      const line = state.line;
+      const count = state.tokens.length;
+      const matched = tagRule(state, startLine, endLine, silent);
+      if (!matched || silent) return matched;
+      const limit = state.md?.options?.maxNesting ?? DEFAULT_MAX_NESTING;
+      const pushed = state.tokens[state.tokens.length - 1];
+      if (state.level >= limit && state.tokens.length === count + 1 && pushed?.nesting === 1) {
+        // Undo the opening tag: the Markdown state pushed one token and raised the level by one.
+        state.tokens.pop();
+        state.level -= 1;
+        state.line = line;
+        return false;
+      }
+      return matched;
+    }, { alt });
+  } catch {
+    // Not the parser shape this guard knows: leave the tokenizer as it is.
+  }
+  return tokenizer;
+}
+
+/** Emphasis tokens: `*em*`, `**strong**` and `~~s~~`. */
+const EMPHASIS = /^(?:em|strong|s)_(?:open|close)$/;
+
+/** Emphasis nested deeper than this is left as the characters that wrote it. */
+const MAX_EMPHASIS_DEPTH = DEFAULT_MAX_NESTING;
+
+/**
+ * Leaves emphasis nested deeper than `MAX_EMPHASIS_DEPTH` as text.
+ *
+ * The Markdown tokenizer caps the nesting of inline tags and links, but not of
+ * emphasis, which it pairs after the fact: `**` repeated 2,000 times around a
+ * word (8KB) nested 2,000 elements, and parsing or transforming that overflowed
+ * the call stack. Past the cap, an opening token and its closing token become
+ * text tokens holding their markup (`**`, `_`, `~~`), so the characters show
+ * as written and everything around them renders as before. Emphasis tokens
+ * always come in matching pairs, so a stack of them finds each closing token.
+ * Returns `tokens` itself; the inline tokens' children are changed in place.
+ */
+export function limitEmphasisNesting(tokens: Token[]): Token[] {
+  for (const token of tokens) {
+    if (Array.isArray(token.children)) limitEmphasisNesting(token.children);
+  }
+  // Only inline content holds emphasis, and only its own children list.
+  const open: boolean[] = [];
+  let depth = 0;
+  for (const token of tokens) {
+    if (!EMPHASIS.test(token.type)) continue;
+    if (token.nesting === 1) {
+      const flatten = depth >= MAX_EMPHASIS_DEPTH;
+      open.push(flatten);
+      if (flatten) toText(token);
+      else depth += 1;
+    } else if (token.nesting === -1) {
+      if (open.pop()) toText(token);
+      else depth -= 1;
+    }
+  }
+  return tokens;
+}
+
+/** Turns an emphasis token into a text token that holds its markup. */
+function toText(token: Token): void {
+  Object.assign(token, { type: "text", tag: "", nesting: 0, content: token.markup ?? "" });
+}
+
 /**
  * The rules Markdoc adds to the Markdown parser for `{% %}` syntax: block tags
  * plus fence annotations and tags inside fences (`annotations`, a block rule
@@ -114,9 +222,16 @@ export interface TokenizeOptions {
 let tokenizer: Tokenizer | undefined;
 let plainTokenizer: Tokenizer | undefined;
 
-/** Tokenizes Markdown with the package's shared, guarded Markdoc tokenizer (one with tag syntax, one without). */
+/**
+ * Tokenizes Markdown with the package's shared, guarded Markdoc tokenizer (one
+ * with tag syntax, one without), with emphasis past the depth cap left as text.
+ */
 export function tokenize(source: string, options: TokenizeOptions = {}): Token[] {
-  tokenizer ??= guardInlineNesting(new Markdoc.Tokenizer());
+  return limitEmphasisNesting(tokenizeRaw(source, options));
+}
+
+function tokenizeRaw(source: string, options: TokenizeOptions): Token[] {
+  tokenizer ??= guardBlockNesting(guardInlineNesting(new Markdoc.Tokenizer()));
   if (options.tagSyntax !== false) return tokenizer.tokenize(source);
   if (!plainTokenizer) {
     const plain = new Markdoc.Tokenizer();

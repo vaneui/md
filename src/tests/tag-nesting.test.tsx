@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import React from 'react';
 import { render } from '@testing-library/react';
-import Markdoc from '@markdoc/markdoc';
+import Markdoc, { type Node } from '@markdoc/markdoc';
 import OldMarkdoc from 'markdoc-0.5.10';
 import { Md } from '../components/md';
 import { MdStream } from '../stream';
@@ -102,6 +102,99 @@ describe('many unclosed inline tags in one paragraph', () => {
     const { result, ms } = timed(() => render(<Md content={`Intro.\n\n${'{% a %}\n\n'.repeat(500)}`} />));
     expect(ms).toBeLessThan(1000);
     expect(result.container.textContent).toContain('Intro.');
+  });
+});
+
+describe('many unclosed block tags', () => {
+  // Each block tag left open raises the block nesting level, and at the limit (100) the Markdown
+  // tokenizer skipped every line left, so the rest of the document disappeared without an error.
+  const source = (count: number) => `Intro.\n\n${'{% a %}\n\n'.repeat(count)}Tail paragraph.\n\n## Heading after\n\nLast *one*.`;
+
+  test.each([99, 100, 101, 500])('the Markdown after %i unclosed block tags still renders', (count) => {
+    const { result, ms } = timed(() => render(<Md content={source(count)} />));
+    expect(ms).toBeLessThan(1000);
+    const text = result.container.textContent ?? '';
+    expect(text).toContain('Intro.');
+    expect(text).toContain('Tail paragraph.');
+    expect(result.container.querySelector('h2')?.textContent).toBe('Heading after');
+    expect(result.container.querySelector('em')?.textContent).toBe('one');
+  });
+
+  test('up to 99 open block tags parse as they did, and later ones become paragraphs', () => {
+    expect(JSON.stringify(parseMarkdown(source(99)))).toBe(JSON.stringify(Markdoc.parse(source(99))));
+    const count = (node: Node): number =>
+      (node.type === 'tag' && node.tag === 'a' ? 1 : 0) + node.children.reduce((sum, child) => sum + count(child), 0);
+    const blockTags = (node: Node): number =>
+      (node.type === 'tag' && !node.inline ? 1 : 0) + node.children.reduce((sum, child) => sum + blockTags(child), 0);
+    const ast = parseMarkdown(source(150));
+    expect(count(ast)).toBe(150);
+    expect(blockTags(ast)).toBe(99);
+  });
+
+  test('a block tag still ends a paragraph and closes as before', () => {
+    const ast = parseMarkdown('Para\n{% a %}\ninside\n{% /a %}\nafter');
+    expect(ast.children.map((node) => node.type)).toEqual(['paragraph', 'tag', 'paragraph']);
+  });
+
+  test('MdStream and a Markdown-string partial keep the rest too', () => {
+    const stream = timed(() => render(<MdStream content={source(150)} />)).result;
+    expect(stream.container.querySelector('h2')?.textContent).toBe('Heading after');
+    const partial = timed(() =>
+      render(<Md content={'{% partial file="many" /%}\n\nOutro.'} config={{ partials: { many: source(150) } }} />),
+    ).result;
+    expect(partial.container.textContent).toContain('Tail paragraph.');
+    expect(partial.container.textContent).toContain('Outro.');
+  });
+});
+
+describe('deeply nested emphasis', () => {
+  // The tokenizer caps tags and links but not emphasis: `**` repeated 2,000 times around a word
+  // nested 2,000 elements, and parsing or transforming them overflowed the call stack.
+  const nested = (markup: string, count: number) => `${markup.repeat(count)}x${markup.repeat(count)}`;
+
+  test.each([
+    ['**', 100],
+    ['**', 101],
+    ['**', 2000],
+    ['**', 10000],
+    ['*', 3000],
+    ['_', 3000],
+    ['~~', 3000],
+  ])('<Md> renders %j nested %i times, the levels past 100 as the characters that wrote them', (markup, count) => {
+    const { result, ms } = timed(() => render(<Md content={`before ${nested(markup, count)} after`} />));
+    expect(ms).toBeLessThan(2000);
+    const text = result.container.textContent ?? '';
+    // No character is lost: the markup past the cap shows, the rest became elements.
+    expect(text.replace(/[*_~]/g, '')).toBe('before x after');
+    const elements = result.container.querySelectorAll('strong, em, s');
+    const delimiters = (text.length - 'before x after'.length) / markup.length;
+    expect(elements.length).toBeLessThanOrEqual(100);
+    if (markup.length === 2) {
+      expect(elements).toHaveLength(Math.min(count, 100));
+      expect(delimiters).toBe(2 * Math.max(0, count - 100));
+    } else {
+      // A run of single `*` or `_` pairs up as strong (`**`) with an em inside when the count is odd.
+      expect(elements).toHaveLength(100);
+    }
+  });
+
+  test('emphasis up to 100 levels deep parses exactly as before', () => {
+    const doc = `a ${nested('**', 100)} b ${nested('*', 50)}`;
+    expect(JSON.stringify(parseMarkdown(doc))).toBe(JSON.stringify(Markdoc.parse(doc)));
+  });
+
+  test('in a heading, link text, a list item, a table cell, MdStream and a partial', () => {
+    const deep = nested('**', 2000);
+    const doc = [`# ${deep}`, '', `[${deep}](/x)`, '', `- ${deep}`, '', '| a |', '|---|', `| ${deep} |`, '', 'End.'].join('\n');
+    for (const element of [
+      <Md key="md" content={doc} />,
+      <MdStream key="stream" content={doc} />,
+      <Md key="partial" content={'{% partial file="deep" /%}'} config={{ partials: { deep: doc } }} />,
+    ]) {
+      const { result } = timed(() => render(element));
+      expect(result.container.querySelector('a')).toHaveAttribute('href', '/x');
+      expect(result.container.textContent).toContain('End.');
+    }
   });
 });
 
