@@ -23,6 +23,11 @@ the release commit.
   least as wide as the box, so a highlighter's background runs under the whole line. The
   `<pre>` of the Prism and Shiki adapters no longer scrolls or takes focus itself, so the block
   is one tab stop.
+- A `vaneui` fence whose `style` is not a map (`style: "color: red"`), or whose `className` is
+  not text (a map, a list, a number), no longer stops the whole `<Md>` render. React threw on
+  the `style` and the components on the `className`, and the fence parser's error handling
+  did not cover the render. `style` now passes only as a map and `className` only as text, a
+  list joined with spaces; any other value is dropped, with or without a sanitize policy.
 
 ## 1.4.3
 
