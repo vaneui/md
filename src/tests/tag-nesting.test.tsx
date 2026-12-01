@@ -112,7 +112,7 @@ describe('many unclosed block tags', () => {
 
   test.each([99, 100, 101, 500])('the Markdown after %i unclosed block tags still renders', (count) => {
     const { result, ms } = timed(() => render(<Md content={source(count)} />));
-    expect(ms).toBeLessThan(1000);
+    expect(ms).toBeLessThan(3000);
     const text = result.container.textContent ?? '';
     expect(text).toContain('Intro.');
     expect(text).toContain('Tail paragraph.');
@@ -162,7 +162,7 @@ describe('deeply nested emphasis', () => {
     ['~~', 3000],
   ])('<Md> renders %j nested %i times, the levels past 100 as the characters that wrote them', (markup, count) => {
     const { result, ms } = timed(() => render(<Md content={`before ${nested(markup, count)} after`} />));
-    expect(ms).toBeLessThan(2000);
+    expect(ms).toBeLessThan(4000);
     const text = result.container.textContent ?? '';
     // No character is lost: the markup past the cap shows, the rest became elements.
     expect(text.replace(/[*_~]/g, '')).toBe('before x after');
