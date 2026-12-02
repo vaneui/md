@@ -331,7 +331,7 @@ interface MdRendererTheme {
 ```ts
 {
   mdBlockquote: { secondary: true, borderL: true },
-  mdCode:       { secondary: true },
+  mdCode:       { secondary: true, whitespaceNormal: true, breakWords: true },
   mdEm:         { italic: true },
   mdStrong:     { fontBold: true },
   mdS:          { lineThrough: true },

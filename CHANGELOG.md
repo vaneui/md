@@ -8,6 +8,13 @@ the release commit.
 
 ## Unreleased
 
+### Changed
+
+- Inline code wraps with its paragraph. It took the one-line default of the `@vaneui/ui` `Code`
+  component, so a long code span ran past the edge of a phone screen (553px wide on a 390px page).
+  The `mdCode` slot of `defaultRendererTheme` now adds `whitespaceNormal` and `breakWords`; set
+  `rendererTheme={{ mdCode: { whitespaceNowrap: true } }}` to keep code spans on one line.
+
 ### Fixed
 
 - A quote reads at the size of the text around it with `@vaneui/ui` 1.8. From 1.8 a `Title`,

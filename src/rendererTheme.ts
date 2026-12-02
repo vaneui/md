@@ -186,7 +186,9 @@ export interface MdRendererTheme {
  */
 export const defaultRendererTheme: MdRendererTheme = {
   mdBlockquote: { secondary: true, borderL: true },
-  mdCode: { secondary: true },
+  // inline code wraps with the paragraph (a long token breaks where it must), so it stays inside a
+  // phone screen; VaneUI's Code keeps one line by default
+  mdCode: { secondary: true, whitespaceNormal: true, breakWords: true },
   mdEm: { italic: true },
   mdStrong: { fontBold: true },
   mdS: { lineThrough: true },
