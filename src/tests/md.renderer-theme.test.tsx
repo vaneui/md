@@ -161,12 +161,30 @@ describe('rendererTheme — multiple renderer overrides at once', () => {
   });
 });
 
+describe('inline code wrapping', () => {
+  test('lets inline code wrap with its paragraph by default', () => {
+    const { container } = render(<Md content={'Run `npm install @vaneui/ui @vaneui/md @markdoc/markdoc` first.'} />);
+    const code = container.querySelector('code') as HTMLElement;
+    expect(code).toHaveClass('whitespace-normal', 'break-words');
+    expect(code).not.toHaveClass('whitespace-nowrap');
+  });
+
+  test('keeps inline code on one line when the rendererTheme asks for it', () => {
+    const { container } = render(
+      <Md content={'Run `npm install` first.'} rendererTheme={{ mdCode: { whitespaceNowrap: true } }} />
+    );
+    const code = container.querySelector('code') as HTMLElement;
+    expect(code).toHaveClass('whitespace-nowrap');
+    expect(code).not.toHaveClass('whitespace-normal');
+  });
+});
+
 describe('mergeRendererTheme — group-aware merge utility', () => {
   test('merges user keys over defaults when no group conflict', () => {
     const merged = mergeRendererTheme(defaultRendererTheme, {
       mdCode: { uppercase: true },
     });
-    expect(merged.mdCode).toEqual({ secondary: true, uppercase: true });
+    expect(merged.mdCode).toEqual({ secondary: true, whitespaceNormal: true, breakWords: true, uppercase: true });
   });
 
   test('clears appearance group from defaults when user sets any appearance key', () => {

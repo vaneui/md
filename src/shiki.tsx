@@ -20,10 +20,10 @@ export interface ShikiHighlighterOptions {
   theme?: string;
 }
 
-// tabIndex matches the <pre> Shiki renders for a loaded language (tabindex="0"), so a
-// code block that scrolls sideways can be scrolled from the keyboard either way.
+// The code block around the output scrolls a wide line sideways and takes keyboard focus, so
+// neither <pre> here does: Shiki's own tabindex is turned off below.
 const plain = (code: string): React.ReactNode => (
-  <pre style={{ margin: 0, overflowX: "auto", fontFamily: "monospace", fontSize: "0.875rem" }} tabIndex={0}>
+  <pre style={{ margin: 0, fontFamily: "monospace", fontSize: "0.875rem" }}>
     <code>{code}</code>
   </pre>
 );
@@ -45,7 +45,7 @@ export function shikiHighlighter(options: ShikiHighlighterOptions): HighlightFn 
   return (code, language) => {
     const src = trimTrailingNewlines(code);
     if (!language || !loadedLangs.has(language)) return plain(src);
-    const html = highlighter.codeToHtml(src, { lang: language, theme: themeName });
+    const html = highlighter.codeToHtml(src, { lang: language, theme: themeName, tabindex: false });
     return <div className="vaneui-md-shiki" dangerouslySetInnerHTML={{ __html: html }} />;
   };
 }

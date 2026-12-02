@@ -197,10 +197,29 @@ function isSafeUrlValue(name: string, value: unknown, policy?: SanitizePolicy): 
   return !separator || text.split(separator).every((url) => isSafeUrl(url, policy));
 }
 
+/** A plain object, as a YAML map parses: not an array, a date or a class instance. */
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null) return false;
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+/**
+ * `className` as the text components read: a string as it is, a list joined
+ * by spaces (its strings and numbers), anything else `undefined`.
+ */
+function classNameValue(value: unknown): string | undefined {
+  if (typeof value === "string") return value;
+  if (!Array.isArray(value)) return undefined;
+  return value.filter((item) => typeof item === "string" || typeof item === "number").join(" ");
+}
+
 /**
  * The props of a `vaneui`-fence component that may reach it. Applies the
  * always-on floor, then the optional `policy` (see `SanitizePolicy`). Returns
- * a new object; `tag` comes back as a lower-case element name.
+ * a new object; `tag` comes back as a lower-case element name. `style` passes
+ * only as a plain object and `className` only as text (a list is joined), since
+ * React throws on any other `style` and the components split `className`.
  */
 export function sanitizeSpecProps(
   props: Record<string, unknown>,
@@ -220,6 +239,12 @@ export function sanitizeSpecProps(
     if (allowListMode && !isKnownProp(key, value, policy)) continue;
     const name = normalizeName(key);
     if (URL_PROPS.has(name) && !isSafeUrlValue(name, value, policy)) continue;
+    if (key === "style" && !isPlainObject(value)) continue;
+    if (key === "className") {
+      const className = classNameValue(value);
+      if (className !== undefined) safe.className = className;
+      continue;
+    }
     safe[key] = value;
   }
   return safe;

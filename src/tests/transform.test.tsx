@@ -28,6 +28,19 @@ describe('post-transform hook', () => {
     expect(anchor?.textContent).toContain('Hello World');
   });
 
+  it('headingAnchors link mode leaves a heading that holds a link unwrapped, since links cannot nest', () => {
+    const content = '## See the [docs](/docs) page\n\n## Use **[bold link](/b)** here\n\n## Setup';
+    const { container } = render(<Md content={content} transform={headingAnchors({ link: true })} />);
+    const [withLink, withNestedLink, plain] = Array.from(container.querySelectorAll('h2'));
+    expect(container.querySelector('a a')).toBeNull();
+    expect(withLink.id).toBe('see-the-docs-page');
+    expect(Array.from(withLink.querySelectorAll('a')).map((a) => a.getAttribute('href'))).toEqual(['/docs']);
+    expect(withLink.textContent).toBe('See the docs page');
+    expect(withNestedLink.id).toBe('use-bold-link-here');
+    expect(Array.from(withNestedLink.querySelectorAll('a')).map((a) => a.getAttribute('href'))).toEqual(['/b']);
+    expect(plain.querySelector('a')).toHaveAttribute('href', '#setup');
+  });
+
   it('rewriteLinks rewrites hrefs before render', () => {
     const { container } = render(
       <Md content={'[link](/old)'} transform={rewriteLinks((h) => h.replace('/old', '/new'))} />,

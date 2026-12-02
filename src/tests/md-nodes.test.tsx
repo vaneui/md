@@ -1,7 +1,34 @@
 import React from 'react';
+import fs from 'fs';
+import path from 'path';
+import postcss from 'postcss';
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { Md } from '../components/md';
+
+/**
+ * Expands every `:is(...)` in a selector into plain selectors (`:is(.a, .b) > .c` into `.a > .c`
+ * and `.b > .c`), which the test DOM can match: it does not read nested `:is()` with combinators.
+ */
+function expandIs(selector: string): string[] {
+  const start = selector.indexOf(':is(');
+  if (start < 0) return [selector];
+  const args: string[] = [];
+  let depth = 0;
+  let from = start + 4;
+  let end = from;
+  for (; end < selector.length; end++) {
+    const char = selector[end];
+    if (char === '(') depth++;
+    else if (char === ')' && depth-- === 0) break;
+    else if (char === ',' && depth === 0) {
+      args.push(selector.slice(from, end));
+      from = end + 1;
+    }
+  }
+  args.push(selector.slice(from, end));
+  return args.flatMap((arg) => expandIs(selector.slice(0, start) + arg.trim() + selector.slice(end + 1)));
+}
 
 describe('Md Component - Node Rendering Tests', () => {
   describe('Text and Paragraph Nodes', () => {
@@ -197,6 +224,40 @@ describe('Md Component - Node Rendering Tests', () => {
       render(<Md content={content} />);
       expect(screen.getByText(/First line of quote/)).toBeInTheDocument();
       expect(screen.getByText(/Second line of quote/)).toBeInTheDocument();
+    });
+
+    test('quoted text keeps the page type size: no Card panel size rule of @vaneui/ui reaches it', () => {
+      // @vaneui/ui 1.8 sets a Title, Text or List that sits directly in a Card (or in a Col, Stack
+      // or Row there) at a smaller panel size. The quote is a Card, but quoted prose reads at the
+      // size of the text around it, as it did before 1.8. The selectors come from the installed
+      // stylesheet, so the test follows the rule if @vaneui/ui changes it.
+      const css = fs.readFileSync(path.resolve(__dirname, '../../node_modules/@vaneui/ui/dist/vars.css'), 'utf8');
+      const panelSelectors: string[] = [];
+      postcss.parse(css).walkRules((rule) => {
+        if (!rule.selector.includes('.vane-card')) return;
+        let setsSize = false;
+        rule.walkDecls(/^--fs-unit/, () => { setsSize = true; });
+        if (setsSize) panelSelectors.push(...rule.selectors.flatMap(expandIs));
+      });
+      expect(panelSelectors.length).toBeGreaterThan(0);
+
+      const { container } = render(
+        <Md content={'> A quoted paragraph.\n>\n> ## Heading in a quote\n>\n> - list item\n>\n> > Nested quote'} />,
+      );
+      const quoted = container.querySelectorAll('.vane-card p, .vane-card h2, .vane-card ul, .vane-card li');
+      expect(quoted.length).toBeGreaterThanOrEqual(5);
+      for (const element of quoted) {
+        for (const selector of panelSelectors) {
+          expect({ element: element.outerHTML.slice(0, 60), matches: element.matches(selector) }).toEqual({
+            element: element.outerHTML.slice(0, 60),
+            matches: false,
+          });
+        }
+      }
+      // The Card's own props and the quote's blocks as its flex items stay as they were.
+      const card = container.querySelector('.vane-card') as HTMLElement;
+      expect(card).toHaveAttribute('data-appearance', 'secondary');
+      expect(card.firstElementChild).toHaveStyle({ display: 'contents' });
     });
   });
 

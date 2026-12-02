@@ -8,6 +8,46 @@ the release commit.
 
 ## Unreleased
 
+### Changed
+
+- Inline code wraps with its paragraph. It took the one-line default of the `@vaneui/ui` `Code`
+  component, so a long code span ran past the edge of a phone screen (553px wide on a 390px page).
+  The `mdCode` slot of `defaultRendererTheme` now adds `whitespaceNormal` and `breakWords`; set
+  `rendererTheme={{ mdCode: { whitespaceNowrap: true } }}` to keep code spans on one line.
+
+### Fixed
+
+- A quote reads at the size of the text around it with `@vaneui/ui` 1.8. From 1.8 a `Title`,
+  `Text` or `List` placed directly in a Card is set at a smaller panel size, and a quote is a
+  Card, so a quoted paragraph shrank from 16px to 14px and a quoted `##` heading from 26px to
+  20px. The quote's blocks now sit in a `display: contents` wrapper inside the Card: they keep
+  the Card's gap and direction and their page sizes.
+- A code block no longer widens the page when a line is wider than the block, on a phone for
+  example. A fence without a highlighter, and Shiki's output for a language it has loaded, did
+  not scroll, so a 390px page became 924px or 1051px wide. Every code block, whatever renders
+  it (no highlighter, `prismHighlighter`, `shikiHighlighter` or your own `highlight`), now sits
+  in one box that scrolls sideways and takes keyboard focus, and the code inside is laid out at
+  least as wide as the box, so a highlighter's background runs under the whole line. The
+  `<pre>` of the Prism and Shiki adapters no longer scrolls or takes focus itself, so the block
+  is one tab stop.
+- A `vaneui` fence whose `style` is not a map (`style: "color: red"`), or whose `className` is
+  not text (a map, a list, a number), no longer stops the whole `<Md>` render. React threw on
+  the `style` and the components on the `className`, and the fence parser's error handling
+  did not cover the render. `style` now passes only as a map and `className` only as text, a
+  list joined with spaces; any other value is dropped, with or without a sanitize policy.
+- Emphasis nested thousands of levels deep, such as `**` repeated 2,000 times around a word
+  (8KB), no longer stops the render with a stack overflow (`RangeError: Maximum call stack size
+  exceeded`), also with `untrustedPreset`. Emphasis nested more than 100 levels deep now shows
+  as the characters that wrote it (`**`, `_`, `~~`); up to 100 levels parse as before.
+- A hundred block tags left open, each alone on its line (`{% a %}`), no longer drop the rest
+  of the document. At that nesting level the Markdown tokenizer skipped every line left, with
+  no error. A tag that would open the hundredth level is now read as a paragraph, where it ends
+  with the paragraph, and the Markdown after it renders. Up to 99 open tags parse as before.
+- `headingAnchors({ link: true })` no longer nests a link in a link. A heading that held a
+  link, such as `## See the [docs](/docs) page`, had its whole content wrapped in the
+  self-anchor, and the browser split the two links apart. Such a heading now gets only its id;
+  headings without a link are wrapped as before.
+
 ## 1.4.3
 
 `2026-11-22`

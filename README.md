@@ -368,6 +368,8 @@ import githubDark from "shiki/themes/github-dark.mjs";
 
 The hook signature is `(code, language, meta?) => ReactNode`, so any function of that shape works as a custom engine.
 
+Whatever renders the code, the code block puts it in one focusable box that scrolls sideways, so a line wider than the block (on a phone, say) scrolls there instead of widening the page, and a keyboard user can scroll it. The code is laid out at least as wide as that box, so a background the highlighter sets runs under the whole line. A custom engine does not need to make its own output scroll or take focus.
+
 ## Presets and createMd()
 
 A preset bundles renderer configuration: `nodes`, `tags`, `functions`, `variables`, `partials`, renderer swaps (`components`), vaneui-fence allowlist entries (`registry`), `rendererTheme`, `highlight`, `transform`, `sanitize`, and co-shipped `styles`. Compose presets with `createMd().use(...)`:
@@ -399,6 +401,7 @@ With or without a policy, a fence cannot run script or inject markup:
 - `tag` is honoured only for inert elements: text, heading, list, sectioning, table and phrasing elements such as `section`, `h2`, `li` or `span`. Any other value is dropped, so `script`, `style`, `iframe`, `object`, `embed`, `link`, `meta`, `base`, `form`, form controls, `template`, `svg` and `math` never render through it.
 - `dangerouslySetInnerHTML`, `ref`, `srcDoc`, `httpEquiv` and every prop whose name starts with `on` are dropped, in any spelling (`srcdoc`, `ONCLICK`, `http-equiv`).
 - `javascript:`, `vbscript:` and non-image `data:` URLs are dropped from every URL-bearing prop (`href`, `src`, `srcSet`, `poster`, `action`, `formAction`, `xlinkHref`, `ping`, `cite`, `background`, `data` and the like). The scheme is read the way a browser reads it, ignoring control characters and whitespace, so `java<Tab>script:` is caught too.
+- `style` passes only as a map and `className` only as text (a list is joined with spaces), so a fence such as `style: "color: red"` cannot stop the render.
 
 Every other prop passes at this level, including `className`, `id`, `style` objects and the props of your own registry components. That suits documents you write yourself. It is not enough for content from users or a model: a fence can still restyle or reposition a component, set ids, and pass any prop a registry component accepts.
 
@@ -476,7 +479,7 @@ import { Md, headingAnchors } from "@vaneui/md";
 
 The slug is lower case, drops punctuation and turns whitespace and `_` into `-`. It keeps the letters and digits of every script. An id is used once per document: repeats are numbered, counting the ids headings already carry (`## Title {% #my-id %}`). A heading with nothing left to slug (only punctuation or emoji) gets no id.
 
-It accepts `{ slug, link, name }`. Pass `slug` to match your own anchor convention (for example a docs site whose table of contents computes ids a specific way; repeats of the slug it returns are still numbered), `link: true` to wrap each heading in a plain `<a href="#id">`, and `name` when you render headings under a non-default component name.
+It accepts `{ slug, link, name }`. Pass `slug` to match your own anchor convention (for example a docs site whose table of contents computes ids a specific way; repeats of the slug it returns are still numbered), `link: true` to wrap each heading in a plain `<a href="#id">` (a heading that holds a link of its own keeps only the id, since links cannot nest), and `name` when you render headings under a non-default component name.
 
 ```tsx
 <Md content={md} transform={headingAnchors({ slug: myToId, link: true })} />

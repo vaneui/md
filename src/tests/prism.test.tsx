@@ -15,10 +15,12 @@ describe('prismHighlighter', () => {
     expect(pre?.textContent).toContain('const x = 1;');
   });
 
-  it('makes the scrolling <pre> reachable from the keyboard', () => {
+  it('leaves scrolling and keyboard focus to the code block around the <pre>', () => {
     const md = ['```tsx', 'const x = 1;', '```'].join('\n');
     const { container } = render(<Md content={md} highlight={prismHighlighter()} />);
-    expect(container.querySelector('pre')).toHaveAttribute('tabindex', '0');
+    const pre = container.querySelector('pre') as HTMLElement;
+    expect(pre).not.toHaveAttribute('tabindex');
+    expect(pre.parentElement).toHaveAttribute('tabindex', '0');
   });
 
   it('still renders the code text for an unknown language', () => {

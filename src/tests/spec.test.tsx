@@ -2,6 +2,10 @@ import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { renderSpec, expandShorthand, collapseShorthand, sanitizeSpecProps, ComponentRegistry } from '../spec';
 import { strictSanitizePolicy } from '../sanitize';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { Md } from '../components/md';
+import { parseYamlFrontmatter } from '../yaml';
+import { defaultRegistry } from '../registry';
 
 const Plain: React.FC<React.PropsWithChildren<{ 'data-testid'?: string }>> = ({
   children,
@@ -218,6 +222,46 @@ describe('sanitizeSpecProps — always-on fence prop hardening', () => {
     expect(props.dangerouslySetInnerHTML).toBeUndefined();
     expect(props.href).toBeUndefined();
     expect(props.primary).toBe(true);
+  });
+});
+
+describe('sanitizeSpecProps — style and className of the wrong type', () => {
+  // React throws on a `style` that is not an object, and VaneUI components split `className` as
+  // a string, so either one of another type stopped the whole render.
+  it('keeps style only as a plain object and className only as text', () => {
+    expect(sanitizeSpecProps({ style: 'color: red' })).toEqual({});
+    expect(sanitizeSpecProps({ style: 5 })).toEqual({});
+    expect(sanitizeSpecProps({ style: ['a'] })).toEqual({});
+    expect(sanitizeSpecProps({ style: { color: 'red' } })).toEqual({ style: { color: 'red' } });
+    expect(sanitizeSpecProps({ className: { a: 1 } })).toEqual({});
+    expect(sanitizeSpecProps({ className: true })).toEqual({});
+    expect(sanitizeSpecProps({ className: 5 })).toEqual({});
+    expect(sanitizeSpecProps({ className: ['a', 'b', 3, { c: 1 }] })).toEqual({ className: 'a b 3' });
+    expect(sanitizeSpecProps({ className: 'x' })).toEqual({ className: 'x' });
+  });
+
+  it('applies when a policy lets the prop through on purpose', () => {
+    const policy = { ...strictSanitizePolicy, allowedProps: ['style', 'className'] };
+    expect(sanitizeSpecProps({ style: 'color: red', className: { a: 1 } }, policy)).toEqual({});
+  });
+
+  it.each([
+    ['Text:\n  style: "color: red"\n  text: hi'],
+    ['Text:\n  style: 12\n  text: hi'],
+    ['Text:\n  className: {a: 1}\n  text: hi'],
+    ['Text:\n  className: [a, b]\n  text: hi'],
+    ['Card:\n  className: 7\n  children:\n    - Text: inside'],
+  ])('a fence with %j renders, and so does the rest of the document', (fence) => {
+    const content = `before\n\n\`\`\`vaneui\n${fence}\n\`\`\`\n\nafter`;
+    let html = '';
+    expect(() => {
+      html = renderToStaticMarkup(
+        <Md content={content} parseFrontmatter={parseYamlFrontmatter} components={defaultRegistry} />,
+      );
+    }).not.toThrow();
+    expect(html).toContain('before');
+    expect(html).toContain('after');
+    expect(html).toMatch(/>(hi|inside)</);
   });
 });
 
