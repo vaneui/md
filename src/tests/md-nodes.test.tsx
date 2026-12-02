@@ -7,15 +7,18 @@ import '@testing-library/jest-dom';
 import { Md } from '../components/md';
 
 /**
- * Expands every `:is(...)` in a selector into plain selectors (`:is(.a, .b) > .c` into `.a > .c`
- * and `.b > .c`), which the test DOM can match: it does not read nested `:is()` with combinators.
+ * Expands every `:is(...)` and `:where(...)` in a selector into plain selectors (`:is(.a, .b) > .c`
+ * into `.a > .c` and `.b > .c`), which the test DOM can match: it does not read nested `:is()`
+ * with combinators. The two match the same elements, and a `:where()` left in place would be
+ * expanded once per argument inside it, which multiplies the selectors past the memory limit.
  */
 function expandIs(selector: string): string[] {
-  const start = selector.indexOf(':is(');
-  if (start < 0) return [selector];
+  const match = /:(?:is|where)\(/.exec(selector);
+  if (!match) return [selector];
+  const start = match.index;
   const args: string[] = [];
   let depth = 0;
-  let from = start + 4;
+  let from = start + match[0].length;
   let end = from;
   for (; end < selector.length; end++) {
     const char = selector[end];
