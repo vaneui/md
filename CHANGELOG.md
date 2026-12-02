@@ -8,6 +8,15 @@ the release commit.
 
 ## Unreleased
 
+## 1.4.4
+
+`2026-12-02`
+
+Quotes keep the size of the text around them with `@vaneui/ui` 1.8, code blocks scroll instead of
+widening the page and inline code wraps with its paragraph. A malformed `vaneui` fence, deeply
+nested emphasis and a hundred unclosed block tags no longer stop the render or drop the rest of
+the document.
+
 ### Changed
 
 - Inline code wraps with its paragraph. It took the one-line default of the `@vaneui/ui` `Code`
