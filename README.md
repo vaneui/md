@@ -607,6 +607,7 @@ Every JavaScript entry is built as an ES module and as CommonJS, each with its o
 - [VaneUI documentation](https://vaneui.com/docs)
 - [`@vaneui/ui` on npm](https://www.npmjs.com/package/@vaneui/ui)
 - [Changelog](https://github.com/vaneui/md/blob/main/CHANGELOG.md)
+- Contact: [hello@vaneui.com](mailto:hello@vaneui.com)
 
 ## Development
 

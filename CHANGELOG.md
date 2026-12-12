@@ -8,6 +8,12 @@ the release commit.
 
 ## Unreleased
 
+### Changed
+
+- The package's `author` field names VaneUI with the contact address
+  [hello@vaneui.com](mailto:hello@vaneui.com) and https://vaneui.com, so npm and package tools show
+  where to write, and the README lists it under Links. The `author` field was empty before.
+
 ## 1.5.0
 
 `2026-12-12`
