@@ -22,7 +22,7 @@ describe('server-safe entries', () => {
     expect([...packages].sort()).toEqual(['@markdoc/markdoc', '@vaneui/ui', 'react']);
   });
 
-  test.each([['index.ts'], ['spec.ts'], ['registry.ts'], ['yaml.ts'], ['shiki.tsx']])(
+  test.each([['index.ts'], ['spec.ts'], ['registry.ts'], ['charts.tsx'], ['yaml.ts'], ['shiki.tsx']])(
     'src/%s loads no module that uses React context, hooks or class components',
     (entry) => {
       const { files } = importGraph(path.join(srcDir, entry));

@@ -8,6 +8,17 @@ the release commit.
 
 ## Unreleased
 
+### Added
+
+- `@vaneui/md/charts`: `chartsRegistry` puts the twelve charts of `@vaneui/charts` (`LineChart`,
+  `AreaChart`, `BarChart`, `ComboChart`, `ScatterChart`, `DonutChart`, `FunnelChart`, `Heatmap`,
+  `Gauge`, `StatusTracker`, `Sparkline`, `BarList`) in `vaneui` fences, with the same shorthand as
+  the VaneUI components (`BarChart success pill:` with `x` and `data` in the map). Before, a chart
+  name in a fence rendered nothing. The props are checked before a chart renders: rows that are not
+  maps are left out, a prop of the wrong shape is dropped, and a chart without its data renders an
+  error card instead of stopping the document. `chartFenceProps` lists the chart props for
+  `allowedProps` under the untrusted level. `@vaneui/charts` is a new optional peer dependency.
+
 ## 1.4.4
 
 `2026-12-02`

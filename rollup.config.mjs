@@ -108,6 +108,28 @@ export default [
     plugins: plugins()
   },
   {
+    // The charts of @vaneui/charts for vaneui fences (`@vaneui/md/charts`). @vaneui/charts is an
+    // optional peer dependency and stays external; no context or hooks, so this subpath is
+    // server-safe like the registry.
+    input: 'src/charts.tsx',
+    external,
+    output: [
+      {
+        file: 'dist/charts.cjs',
+        format: 'cjs',
+        exports: 'named',
+        sourcemap: true
+      },
+      {
+        file: 'dist/charts.esm.js',
+        format: 'esm',
+        exports: 'named',
+        sourcemap: true
+      }
+    ],
+    plugins: plugins()
+  },
+  {
     // Pure spec transforms (renderSpec / expandShorthand / collapseShorthand /
     // sanitizeSpecProps). No createContext, so this subpath is safe to import
     // from a React Server Component / server-only module.
