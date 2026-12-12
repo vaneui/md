@@ -248,6 +248,54 @@ children:
 
 `defaultRegistry` (`@vaneui/md/registry`) is a curated allowlist of presentational components. A name not in the registry renders nothing rather than throwing, and stateful or callback components (modals, popups, inputs, and similar) are excluded. Supply your own map to widen or narrow the set. Recursion is capped to keep deeply nested specs bounded. The props a fence passes are checked as well: see [Safe rendering of untrusted content](#safe-rendering-of-untrusted-content).
 
+### Charts in a fence
+
+`@vaneui/md/charts` exports `chartsRegistry`, the twelve charts of [`@vaneui/charts`](https://github.com/vaneui/charts) (`LineChart`, `AreaChart`, `BarChart`, `ComboChart`, `ScatterChart`, `DonutChart`, `FunnelChart`, `Heatmap`, `Gauge`, `StatusTracker`, `Sparkline`, `BarList`) as fence components. Install `@vaneui/charts`, import its stylesheet next to the VaneUI one and add the charts to the registry:
+
+```tsx
+import "@vaneui/charts/css";
+import { defaultRegistry } from "@vaneui/md/registry";
+import { chartsRegistry } from "@vaneui/md/charts";
+
+<Md
+  content={source}
+  parseFrontmatter={parseYamlFrontmatter}
+  components={{ ...defaultRegistry, ...chartsRegistry }}
+/>
+```
+
+A chart takes its boolean props in the key and its data in the map, like any other fence component, and can sit inside a `Card` or a `Col`:
+
+````md
+```vaneui
+Card:
+  - Title: Monthly revenue
+  - BarChart success pill:
+      x: month
+      format: { style: currency, currency: USD, notation: compact }
+      data:
+        - { month: Jan, revenue: 18200 }
+        - { month: Feb, revenue: 21400 }
+        - { month: Mar, revenue: 24900 }
+```
+````
+
+The fence takes the data props of each chart (`data`, `x`, `y`, `series`, `bars`, `lines`, `columns`, `value`, `label`, `group`, `size`), `format` as `Intl.NumberFormat` options, `locale`, `timeZone`, `min`, `max`, `height`, `highlight`, `referenceLines`, `referenceRanges` and `strings`. Functions (`format` as a function, `onValueClick`, `renderTooltip`) cannot be written in YAML. The props are checked before the chart renders, so a mistake in a fence never stops the document: rows that are not maps are left out, a prop of the wrong shape (a `format` that `Intl.NumberFormat` rejects, an unknown locale, a colour that is not a plain CSS colour) is dropped and the chart's default applies, and a chart without the data it needs (`x` and `data` for the x/y charts, `items` with a label and a value for `DonutChart`, `FunnelChart` and `BarList`) renders an error card in its place. The entries hold no hooks, so `chartsRegistry` works with the main `Md` in a Server Component; the charts are client components.
+
+With the untrusted level (`untrustedPreset` or `strictSanitizePolicy`), the fence passes only the boolean props, so a chart loses its data and shows the error card. Add the chart props to the policy with `chartFenceProps`; they are checked as above:
+
+```tsx
+import { strictSanitizePolicy } from "@vaneui/md";
+import { chartFenceProps } from "@vaneui/md/charts";
+
+<Md
+  content={userMarkdown}
+  sanitize={{ ...strictSanitizePolicy, allowedProps: [...chartFenceProps] }}
+  components={{ ...defaultRegistry, ...chartsRegistry }}
+  parseFrontmatter={parseYamlFrontmatter}
+/>
+```
+
 ## Per-renderer visual defaults: `rendererTheme`
 
 Each `Md*` renderer has a slot in `MdRendererTheme`. A slot holds boolean props that the renderer spreads onto its underlying VaneUI element, so two renderers that share a primitive (for example `MdBlockquote` and `MdFence` both render `Card`) can be styled independently.
@@ -547,6 +595,7 @@ Three things behave differently after the move:
 - `@vaneui/md/prism` — `prismHighlighter`, `prismPreset`. `prism-react-renderer` is an optional peer dependency.
 - `@vaneui/md/yaml` — `parseYamlFrontmatter`, a thin wrapper over `yaml.parse`. `yaml` is an optional peer dependency.
 - `@vaneui/md/registry` — `defaultRegistry`, the safe component allowlist. Imported only when used, so consumers who do not render `vaneui` fences pay no bundle cost.
+- `@vaneui/md/charts` — `chartsRegistry`, the charts of `@vaneui/charts` for `vaneui` fences, and `chartFenceProps`, the props a chart fence takes. `@vaneui/charts` is an optional peer dependency.
 - `@vaneui/md/include` (Node only) exports `resolveIncludes`, `resolveIncludesAsync` and `IncludeError` for expanding `{% include %}` tags at load time, plus the option and error-code types.
 - `@vaneui/md/styles` — the `.vaneui-md` prose-rhythm layer. It adds spacing rules built on VaneUI tokens; it does not re-bundle `@vaneui/ui` CSS. Import it alongside your VaneUI CSS.
 

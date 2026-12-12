@@ -20,7 +20,8 @@ describe('MdBlockquote Component', () => {
       'gap-(--gap-desktop)', 'max-tablet:gap-(--gap-tablet)', 'max-mobile:gap-(--gap-mobile)',
       'flex'
     );
-    expect(cardElement).toHaveClass('rounded-(--br)');
+    // The default squircle shape (rounded where corner-shape is missing)
+    expect(cardElement).toHaveClass('vane-squircle', 'rounded-(--br-squircle)');
     expect(cardElement).toHaveClass('flex-col');
     expect(cardElement).toHaveClass('bg-(--bg-color)', 'text-(--text-color)', 'border-(--border-color)');
     // borderL-only (noBorder suppresses full border, borderL adds left accent)

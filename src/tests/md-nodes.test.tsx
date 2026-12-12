@@ -235,14 +235,27 @@ describe('Md Component - Node Rendering Tests', () => {
       // size of the text around it, as it did before 1.8. The selectors come from the installed
       // stylesheet, so the test follows the rule if @vaneui/ui changes it.
       const css = fs.readFileSync(path.resolve(__dirname, '../../node_modules/@vaneui/ui/dist/vars.css'), 'utf8');
+      // Before 1.8.6 the rules are plain selectors through the Card. Since then they sit in
+      // `@scope (.vane-card, ...) to (:not(:scope, <parts and layout boxes>) > :not(:scope))`:
+      // an element is in the panel only while every element between it and the Card is one of
+      // the listed parts or layout boxes. The test DOM matches no `@scope`, so it reads the list.
       const panelSelectors: string[] = [];
-      postcss.parse(css).walkRules((rule) => {
+      const scopeContinues: string[][] = [];
+      const root = postcss.parse(css);
+      root.walkRules((rule) => {
         if (!rule.selector.includes('.vane-card')) return;
         let setsSize = false;
         rule.walkDecls(/^--fs-unit/, () => { setsSize = true; });
         if (setsSize) panelSelectors.push(...rule.selectors.flatMap(expandIs));
       });
-      expect(panelSelectors.length).toBeGreaterThan(0);
+      root.walkAtRules('scope', (scope) => {
+        if (!scope.params.includes('.vane-card')) return;
+        let setsSize = false;
+        scope.walkDecls(/^--fs-unit/, () => { setsSize = true; });
+        const limit = /to\s*\(\s*:not\(:scope,([^)]*)\)\s*>/.exec(scope.params);
+        if (setsSize && limit) scopeContinues.push(limit[1].split(',').map((s) => s.trim()));
+      });
+      expect(panelSelectors.length + scopeContinues.length).toBeGreaterThan(0);
 
       const { container } = render(
         <Md content={'> A quoted paragraph.\n>\n> ## Heading in a quote\n>\n> - list item\n>\n> > Nested quote'} />,
@@ -250,11 +263,17 @@ describe('Md Component - Node Rendering Tests', () => {
       const quoted = container.querySelectorAll('.vane-card p, .vane-card h2, .vane-card ul, .vane-card li');
       expect(quoted.length).toBeGreaterThanOrEqual(5);
       for (const element of quoted) {
+        const label = element.outerHTML.slice(0, 60);
         for (const selector of panelSelectors) {
-          expect({ element: element.outerHTML.slice(0, 60), matches: element.matches(selector) }).toEqual({
-            element: element.outerHTML.slice(0, 60),
-            matches: false,
-          });
+          expect({ element: label, matches: element.matches(selector) }).toEqual({ element: label, matches: false });
+        }
+        // Inside the nearest Card, some element on the way down is not a part or a layout box.
+        const card = element.parentElement?.closest('.vane-card');
+        for (const continues of scopeContinues) {
+          const between: Element[] = [];
+          for (let node = element.parentElement; node && node !== card; node = node.parentElement) between.push(node);
+          const inPanel = between.every((node) => continues.some((selector) => node.matches(selector)));
+          expect({ element: label, inPanel }).toEqual({ element: label, inPanel: false });
         }
       }
       // The Card's own props and the quote's blocks as its flex items stay as they were.
