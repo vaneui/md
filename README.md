@@ -1,4 +1,15 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme-banner-dark.png">
+  <img alt="VaneUI md: Markdown rendered as VaneUI components. A heading, a paragraph, a list and a vaneui fence with Alert success on the left; on the right the card they render: a Title, a Text with bold and inline code, a List and a success Alert." src=".github/assets/readme-banner-light.png">
+</picture>
+
 # @vaneui/md
+
+[![npm version](https://img.shields.io/npm/v/%40vaneui/md.svg?style=flat)](https://www.npmjs.com/package/@vaneui/md)
+[![Test](https://github.com/vaneui/md/actions/workflows/test.yml/badge.svg)](https://github.com/vaneui/md/actions/workflows/test.yml)
+[![license](https://img.shields.io/badge/license-MIT-blue.svg?style=flat)](https://github.com/vaneui/md/blob/main/LICENSE)
+[![TypeScript](https://img.shields.io/badge/TypeScript-Ready-blue.svg?style=flat)](https://www.typescriptlang.org/)
+[![VaneUI](https://img.shields.io/npm/v/%40vaneui/ui.svg?style=flat&label=%40vaneui%2Fui)](https://www.npmjs.com/package/@vaneui/ui)
 
 A React Markdown renderer that parses Markdown with Markdoc and renders every node as a [`@vaneui/ui`](https://vaneui.com) component (`# heading` becomes `Title`, `> quote` becomes `Card`, `` `code` `` becomes `Code`, and so on).
 
