@@ -8,6 +8,13 @@ the release commit.
 
 ## Unreleased
 
+## 1.5.0
+
+`2026-12-12`
+
+Charts in Markdown: with `chartsRegistry` from the new `@vaneui/md/charts` entry, a `vaneui` fence
+renders the charts of `@vaneui/charts` the way it renders the VaneUI components.
+
 ### Added
 
 - `@vaneui/md/charts`: `chartsRegistry` puts the twelve charts of `@vaneui/charts` (`LineChart`,
