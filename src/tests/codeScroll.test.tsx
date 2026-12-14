@@ -10,6 +10,7 @@ jest.mock('shiki/core', () => ({
   createHighlighterCoreSync: () => ({
     getLoadedThemes: () => ['mock-theme'],
     getLoadedLanguages: () => ['ts'],
+    getTheme: () => ({ fg: '#e1e4e8', bg: '#24292e' }),
     codeToHtml: (code: string, options: { tabindex?: unknown }) =>
       `<pre class="shiki" style="background-color:#24292e"${options.tabindex === false ? '' : ' tabindex="0"'}><code>${code}</code></pre>`,
   }),

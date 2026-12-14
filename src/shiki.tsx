@@ -21,9 +21,10 @@ export interface ShikiHighlighterOptions {
 }
 
 // The code block around the output scrolls a wide line sideways and takes keyboard focus, so
-// neither <pre> here does: Shiki's own tabindex is turned off below.
-const plain = (code: string): React.ReactNode => (
-  <pre style={{ margin: 0, fontFamily: "monospace", fontSize: "0.875rem" }}>
+// neither <pre> here does: Shiki's own tabindex is turned off below. A language Shiki has not
+// loaded still takes the theme's colors, since the code block card takes the theme's background.
+const plain = (code: string, color: string | undefined, background: string | undefined): React.ReactNode => (
+  <pre style={{ margin: 0, fontFamily: "monospace", fontSize: "0.875rem", color, backgroundColor: background }}>
     <code>{code}</code>
   </pre>
 );
@@ -41,13 +42,17 @@ export function shikiHighlighter(options: ShikiHighlighterOptions): HighlightFn 
     engine: createJavaScriptRegexEngine(),
   });
   const themeName = options.theme ?? highlighter.getLoadedThemes()[0];
+  const theme = themeName ? highlighter.getTheme(themeName) : undefined;
   const loadedLangs = new Set(highlighter.getLoadedLanguages());
-  return (code, language) => {
+  const highlight: HighlightFn = (code, language) => {
     const src = trimTrailingNewlines(code);
-    if (!language || !loadedLangs.has(language)) return plain(src);
+    if (!language || !loadedLangs.has(language)) return plain(src, theme?.fg, theme?.bg);
     const html = highlighter.codeToHtml(src, { lang: language, theme: themeName, tabindex: false });
     return <div className="vaneui-md-shiki" dangerouslySetInnerHTML={{ __html: html }} />;
   };
+  // The code block card takes the theme's background, so the code sits on one surface.
+  highlight.background = theme?.bg;
+  return highlight;
 }
 
 /** The Shiki highlighter packaged as a preset for `createMd().use(...)`. */

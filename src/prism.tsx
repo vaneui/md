@@ -16,7 +16,7 @@ export interface PrismHighlighterOptions {
  */
 export function prismHighlighter(options: PrismHighlighterOptions = {}): HighlightFn {
   const theme = options.theme ?? themes.github;
-  return (code, language) => (
+  const highlight: HighlightFn = (code, language) => (
     <Highlight
       code={trimTrailingNewlines(code)}
       language={(language ?? "text") as Language}
@@ -36,6 +36,9 @@ export function prismHighlighter(options: PrismHighlighterOptions = {}): Highlig
       )}
     </Highlight>
   );
+  // The code block card takes the theme's background, so the code sits on one surface.
+  highlight.background = theme.plain.backgroundColor;
+  return highlight;
 }
 
 /** The Prism highlighter packaged as a preset for `createMd().use(...)`. */
