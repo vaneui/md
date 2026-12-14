@@ -8,6 +8,13 @@ the release commit.
 
 ## Unreleased
 
+## 1.6.0
+
+`2026-12-14`
+
+Highlighted code blocks are one surface: the code block card takes the highlighter's background,
+which `HighlightFn` now carries as `background`.
+
 ### Changed
 
 - The package's `author` field names VaneUI with the contact address
