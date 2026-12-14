@@ -14,6 +14,20 @@ the release commit.
   [hello@vaneui.com](mailto:hello@vaneui.com) and https://vaneui.com, so npm and package tools show
   where to write, and the README lists it under Links. The `author` field was empty before.
 
+### Added
+
+- `HighlightFn` takes an optional `background`: the color the highlighted code is drawn on. The
+  code block card takes it, and `prismHighlighter` and `shikiHighlighter` set it from their theme.
+  A custom engine can set it with `Object.assign(fn, { background: "#0d1117" })`.
+
+### Fixed
+
+- A highlighted code block is one surface. The highlighter painted its theme background on the
+  code alone, so the code sat on a second panel inside the padding of the code block card, white
+  around gray with the default Prism theme. The card now takes the highlighter's background.
+- With `shikiHighlighter`, a language Shiki has not loaded takes the theme's text and background
+  colors. Before, it rendered in the page's text color on the card's own background.
+
 ## 1.5.0
 
 `2026-12-12`

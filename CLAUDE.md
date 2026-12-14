@@ -95,7 +95,7 @@ src/
    - `theme` — `mergeRendererTheme(baseTheme, rendererTheme)`; `baseTheme` is `defaultRendererTheme` for the main `Md` and the inherited `RendererThemeContext` value for the client `Md`
    - `registry` — the spec component registry (`components ?? {}`, used by `MdFence` for `vaneui` fences)
    - `parseFrontmatter` — the YAML parser (used by `MdFence` for `vaneui` fences)
-   - `highlight` — the `highlight` hook (used by `MdFence` for code blocks)
+   - `highlight` — the `highlight` hook (used by `MdFence` for code blocks; the code block card takes its optional `background`, which `prismHighlighter` and `shikiHighlighter` set from their theme, so the code fills one surface)
    - `sanitize` — the `sanitize` policy (used by `MdFence` for `vaneui` fences)
 
    `reactWith` is the React object Markdoc renders with: its `createElement` adds `mdContext` to elements whose type is one of `defaultComponents`, and leaves every other component's props alone. It also drops children that are plain data (the value of `{% $markdoc %}` or `{% $__proto__ %}`), which React would throw on. Renderer component types stay the same across renders, so nothing remounts on a client re-render.
@@ -472,6 +472,7 @@ Tests live in `src/tests/`:
 - `md.theme-structure.test.tsx` — theme structure validation
 
 **Module-level units:**
+- `highlightBackground.test.tsx` (Shiki mocked): the code block card takes `HighlightFn.background` (Prism and Shiki themes, a language without a grammar, Shiki's plain fallback in the theme colors, custom engines with and without one, client `Md`, `MdStream`, fence theme props kept)
 - `prism.test.tsx`, `shiki.test.tsx` (Shiki mocked): the highlight adapters, including that line breaks at the end of the code are dropped and that 80,000 blank lines before the last line are trimmed in well under a second (under `runWithTimeout`)
 - `transform.test.tsx`: the `transform` hook helpers; `headingAnchors` ids (ASCII headings keep the ids of the earlier slug, letters and digits of any script, inline code text, numbered repeats that never collide, ids set in the document, empty slugs, a custom `slug`, link mode, the same ids on every render)
 - `yaml.test.tsx` — `parseYamlFrontmatter` direct: normal/empty/null/string/array/number/malformed inputs

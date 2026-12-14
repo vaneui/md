@@ -11,6 +11,7 @@ jest.mock('shiki/core', () => ({
   createHighlighterCoreSync: () => ({
     getLoadedThemes: () => ['mock-theme'],
     getLoadedLanguages: () => ['ts'],
+    getTheme: () => ({ fg: '#e1e4e8', bg: '#24292e' }),
     codeToHtml: (code: string) => `<pre class="shiki"><code>${code}</code></pre>`,
   }),
 }));

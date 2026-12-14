@@ -427,6 +427,14 @@ import githubDark from "shiki/themes/github-dark.mjs";
 
 The hook signature is `(code, language, meta?) => ReactNode`, so any function of that shape works as a custom engine.
 
+The code block card takes the highlighter's background, so the highlighted code fills one surface and its colors keep the contrast the theme was made for. `prismHighlighter` and `shikiHighlighter` set it from their theme. A custom engine that paints a background of its own sets it as `background` on the function:
+
+```tsx
+const highlight = Object.assign((code: string) => <MyCode code={code} />, { background: "#0d1117" });
+```
+
+`prism-react-renderer` bundles a fixed set of languages, and `bash` is not one of them: a `bash` fence renders in the theme's plain color. To add a grammar, load it from `prismjs` onto the `Prism` instance `prism-react-renderer` exports, as its documentation shows. Set `globalThis.Prism` to that instance in one module, then import `prismjs/components/prism-bash` after it.
+
 Whatever renders the code, the code block puts it in one focusable box that scrolls sideways, so a line wider than the block (on a phone, say) scrolls there instead of widening the page, and a keyboard user can scroll it. The code is laid out at least as wide as that box, so a background the highlighter sets runs under the whole line. A custom engine does not need to make its own output scroll or take focus.
 
 ## Presets and createMd()

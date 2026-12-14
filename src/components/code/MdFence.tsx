@@ -15,6 +15,15 @@ const scroller: React.CSSProperties = {
   overflowX: "auto",
 };
 
+// A highlighter draws its code on a background of its own (`HighlightFn.background`). The card
+// takes that background, so the code fills one surface instead of sitting on a second panel
+// inside the card's padding, and the theme's token colors keep the contrast they were made for.
+// A style the fence brings itself still wins.
+const withBackground = (style: unknown, background: unknown): React.CSSProperties | undefined => {
+  const own = style && typeof style === "object" ? (style as React.CSSProperties) : undefined;
+  return typeof background === "string" && background ? { backgroundColor: background, ...own } : own;
+};
+
 const renderCodeBlock = (
   content: string,
   language: string | undefined,
@@ -22,7 +31,7 @@ const renderCodeBlock = (
   fenceProps: MdRendererProps | undefined,
   highlight?: HighlightFn,
 ) => (
-  <Card {...fenceProps} {...rest}>
+  <Card {...fenceProps} {...rest} style={withBackground(rest.style, highlight?.background)}>
     <div style={scroller} tabIndex={0}>
       {highlight ? (
         highlight(content, language)
