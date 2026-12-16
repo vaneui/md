@@ -1,6 +1,7 @@
 import React from 'react';
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
+import { ThemeProvider } from '@vaneui/ui';
 import { Md } from '../components/md';
 import {
   Md as ClientMd,
@@ -162,11 +163,45 @@ describe('rendererTheme — multiple renderer overrides at once', () => {
 });
 
 describe('inline code wrapping', () => {
+  // The classes of the wordBreak category: each sets overflow-wrap or word-break on the code itself.
+  const wordBreakClasses = ['break-normal', 'break-words', 'break-all', 'break-keep'];
+
   test('lets inline code wrap with its paragraph by default', () => {
     const { container } = render(<Md content={'Run `npm install @vaneui/ui @vaneui/md @markdoc/markdoc` first.'} />);
     const code = container.querySelector('code') as HTMLElement;
-    expect(code).toHaveClass('whitespace-normal', 'break-words');
+    expect(code).toHaveClass('whitespace-normal');
     expect(code).not.toHaveClass('whitespace-nowrap');
+  });
+
+  // `break-words` (overflow-wrap: break-word) on the code does not lower the paragraph's min-content:
+  // the paragraph, as wide as its content, grew to the whole token and widened the page on a phone.
+  // The code takes the paragraph's `overflow-wrap: anywhere` instead.
+  test('leaves overflow-wrap to the paragraph, so a long token cannot widen it', () => {
+    const { container } = render(
+      <Md content={'Set `document.documentElement.dataset.theme` before the first paint.'} />
+    );
+    const code = container.querySelector('code') as HTMLElement;
+    expect(code.closest('p')).toHaveClass('vane-text');
+    for (const name of wordBreakClasses) expect(code).not.toHaveClass(name);
+    expect(code).not.toHaveAttribute('breakwords');
+  });
+
+  test('keeps break-word off where the Code theme sets it by default', () => {
+    const { container } = render(
+      <ThemeProvider themeDefaults={{ code: { whitespaceNormal: true, breakWords: true } }}>
+        <Md content={'Set `document.documentElement.dataset.theme` before the first paint.'} />
+      </ThemeProvider>
+    );
+    const code = container.querySelector('code') as HTMLElement;
+    expect(code).toHaveClass('whitespace-normal');
+    for (const name of wordBreakClasses) expect(code).not.toHaveClass(name);
+  });
+
+  test('a rendererTheme can still give inline code its own word breaking', () => {
+    const { container } = render(
+      <Md content={'Run `npm install` first.'} rendererTheme={{ mdCode: { breakWords: true } }} />
+    );
+    expect(container.querySelector('code')).toHaveClass('whitespace-normal', 'break-words');
   });
 
   test('keeps inline code on one line when the rendererTheme asks for it', () => {
@@ -184,7 +219,7 @@ describe('mergeRendererTheme — group-aware merge utility', () => {
     const merged = mergeRendererTheme(defaultRendererTheme, {
       mdCode: { uppercase: true },
     });
-    expect(merged.mdCode).toEqual({ secondary: true, whitespaceNormal: true, breakWords: true, uppercase: true });
+    expect(merged.mdCode).toEqual({ secondary: true, whitespaceNormal: true, breakWords: false, uppercase: true });
   });
 
   test('clears appearance group from defaults when user sets any appearance key', () => {

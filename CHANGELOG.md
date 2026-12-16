@@ -8,6 +8,17 @@ the release commit.
 
 ## Unreleased
 
+### Fixed
+
+- A long token in inline code no longer widens its paragraph past a phone screen. The `mdCode`
+  slot of `defaultRendererTheme` set `breakWords`, which gave the code `overflow-wrap: break-word`
+  in place of the `anywhere` of the text around it. With `break-word` the paragraph, which is as
+  wide as its content, still grew to the width of the whole token: a guide with
+  `document.documentElement.dataset.theme` in a sentence was 363px wide on a 320px screen. The slot
+  now sets `breakWords: false`, so the code wraps like the text around it and the token breaks at
+  the edge of the column, also where a theme gives `Code` `breakWords` by default.
+  `rendererTheme={{ mdCode: { breakWords: true } }}` brings back the old wrapping.
+
 ## 1.6.0
 
 `2026-12-14`

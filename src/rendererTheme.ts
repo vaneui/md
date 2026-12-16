@@ -186,9 +186,12 @@ export interface MdRendererTheme {
  */
 export const defaultRendererTheme: MdRendererTheme = {
   mdBlockquote: { secondary: true, borderL: true },
-  // inline code wraps with the paragraph (a long token breaks where it must), so it stays inside a
-  // phone screen; VaneUI's Code keeps one line by default
-  mdCode: { secondary: true, whitespaceNormal: true, breakWords: true },
+  // inline code wraps with the paragraph, so it stays inside a phone screen (VaneUI's Code keeps one
+  // line by default). It takes the overflow-wrap of the text around it: `anywhere` in a Text, Title
+  // or list, which lets a long token break and keeps the paragraph inside its column. Code's own
+  // `break-word` would not: the paragraph is as wide as its content and grows to the whole token,
+  // so `breakWords` stays off even where a theme gives Code that default.
+  mdCode: { secondary: true, whitespaceNormal: true, breakWords: false },
   mdEm: { italic: true },
   mdStrong: { fontBold: true },
   mdS: { lineThrough: true },
