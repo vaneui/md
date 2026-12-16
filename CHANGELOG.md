@@ -8,6 +8,10 @@ the release commit.
 
 ## Unreleased
 
+## 1.6.1
+
+`2026-12-16`
+
 ### Fixed
 
 - A long token in inline code no longer widens its paragraph past a phone screen. The `mdCode`

@@ -1,6 +1,6 @@
 {
   "name": "@vaneui/md",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "Markdown renderer for React that outputs VaneUI components. Built on Markdoc, with frontmatter and fences that embed real components.",
   "author": "VaneUI <hello@vaneui.com> (https://vaneui.com)",
   "license": "MIT",
