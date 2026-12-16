@@ -18,6 +18,11 @@ the release commit.
   now sets `breakWords: false`, so the code wraps like the text around it and the token breaks at
   the edge of the column, also where a theme gives `Code` `breakWords` by default.
   `rendererTheme={{ mdCode: { breakWords: true } }}` brings back the old wrapping.
+- A table wider than the column can be scrolled from the keyboard. The box that scrolls it was not
+  focusable, so on a phone a keyboard user could not reach the columns cut off at the edge. The box
+  is now a tab stop, a region named "Table" (`role="region"`, `aria-label="Table"`,
+  `tabindex="0"`), in the server markup too: Tab moves to it and the arrow keys scroll the table.
+  Every table gets the tab stop, also one that fits its column.
 
 ## 1.6.0
 
