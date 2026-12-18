@@ -533,21 +533,35 @@ its own blind spots with all three:
    and returns a verdict. It is read-only. A merge to `main` waits for its `pass`; so does `prod`.
 
 `.claude/hooks/role-guard.mjs` holds each role to its files. As a `PreToolUse` hook in each agent's
-frontmatter it refuses an edit or a shell command that writes outside the role's files (the test
-configuration belongs to the test writer), and every role is kept from the gate itself
-(`.claude/agents`, `.claude/hooks`, the checklist, the review records, `.claude/settings*`), from
-commits and from GitHub. A hook reads commands, and a script can still write anywhere, so the main
-session also checks the files: `node .claude/hooks/role-guard.mjs snapshot` before it starts a role,
-`node .claude/hooks/role-guard.mjs verify <tests|code|review>` when the role returns, then it commits
-that role's work on its own. The main session hands the work from one role to the next and does not
-write the code or the tests itself. `node --test .claude/hooks/role-guard.test.mjs` tests the guard. Changes to tests, docs or tooling alone skip the implementer.
+frontmatter it refuses the plain ways to write outside the role's files (the edit tools, redirects,
+`cp`, `mv`, `rm`, `sed -i`, editors), git commands that change history, `gh` and `curl` calls that
+change GitHub, package installs and `--fix` runs. The test configuration belongs to the test writer,
+and no role edits the gate itself (`.claude/agents`, `.claude/hooks`, the checklist, the review
+records, `.claude/settings*`, `.github/`, the release check). A script can still write anywhere, so
+the main session checks each role's files with the copy of the guard in `HEAD`, which no role can
+change, and then commits that role's work on its own:
+
+```bash
+git show HEAD:.claude/hooks/role-guard.mjs | node --input-type=module - snapshot              # before; prints a digest
+git show HEAD:.claude/hooks/role-guard.mjs | node --input-type=module - verify code <digest>  # after: tests, code or review
+```
+
+`verify` sees the work tree and the index (renames, deletions and links included), the index flags
+that hide a change from `git status`, `.git/config`, `.git/hooks`, `.git/info`, the ignored files
+under `.claude/` and the `scripts` of `package.json`. It does not see `node_modules`, files outside
+the repository or a push. The roles run with the session's credentials, so this is a guard against a
+role straying from its job, not a sandbox. The main session hands the work from one role to the next
+and does not write the code or the tests itself. `node --test .claude/hooks/role-guard.test.mjs`
+tests the guard. Changes to tests, docs or tooling alone skip the implementer.
 
 **Before prod**, the reviewer reads everything the version ships (`<previous tag>..HEAD`) and its
 verdict is saved word for word as `.claude/reviews/<version>.md`. `npm run check:review` (a step of
 `npm-publish-stable.yml`) refuses to publish without that record, without `Verdict: pass`, when its
-`Range:` does not start at the previous release tag, or when anything but the release files (the
-CHANGELOG, the README, the review records and the `version` fields) changed after the commit it
-names. Merges to `main` are made locally, so their gate is the main session's rule: no merge before
+`Range:` does not start at the previous release (the highest stable version below this one on npm,
+and its tag), or when anything but the release files (the CHANGELOG, the README, the review records
+and the `version` fields) changed after the commit it names. The workflow runs the check as it was in
+the reviewed commit. A release commit that rewrites the workflow itself still runs its own workflow:
+a branch ruleset on `prod` on GitHub is what stops that. Merges to `main` are made locally, so their gate is the main session's rule: no merge before
 the reviewer's `pass` on the branch, with the verdict in the pull request. An alpha published from
 `main` is not gated.
 
@@ -565,11 +579,12 @@ Generic locations such as `~/.claude/` are fine; the rule covers real paths from
 
 ## Agent Delegation (REQUIRED)
 
-When a task matches below, you **MUST** delegate to the matching root agent:
+When a task matches below, you **MUST** delegate to the matching agent (see "Three roles" above):
 
 | Task Pattern | Agent | Why |
 |-------------|-------|-----|
-| Modifying Markdoc config or adding new markdown element renderers | `frontend-developer` | Markdoc AST transformation, React component mapping, VaneUI integration |
-| Reviewing completed changes or PR | `code-reviewer` | Cross-layer review (config → component → test), VaneUI consistency |
+| Writing the tests for a change to `src/` (Markdoc config, a renderer, a tag), before its code | `test-writer` | Spec-first from the ask and `.claude/checklist.md`; edits tests only |
+| Writing the code that makes them pass | `implementer` | Cannot edit tests |
+| Gate before a merge to `main` and before `prod` | `reviewer` | Read-only, fresh context; its verdict is the review record |
 
 **Exception:** Do not delegate tasks completable in 1-2 tool calls (reading a file, small inline edit).
