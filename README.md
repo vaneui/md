@@ -280,7 +280,19 @@ Card:
 ```
 ````
 
-The fence takes the data props of each chart (`data`, `x`, `y`, `series`, `bars`, `lines`, `columns`, `value`, `label`, `group`, `size`), `format` as `Intl.NumberFormat` options, `locale`, `timeZone`, `min`, `max`, `height`, `highlight`, `referenceLines`, `referenceRanges` and `strings`. Functions (`format` as a function, `onValueClick`, `renderTooltip`) cannot be written in YAML. The props are checked before the chart renders, so a mistake in a fence never stops the document: rows that are not maps are left out, a prop of the wrong shape (a `format` that `Intl.NumberFormat` rejects, an unknown locale, a colour that is not a plain CSS colour) is dropped and the chart's default applies, and a chart without the data it needs (`x` and `data` for the x/y charts, `items` with a label and a value for `DonutChart`, `FunnelChart` and `BarList`) renders an error card in its place. The entries hold no hooks, so `chartsRegistry` works with the main `Md` in a Server Component; the charts are client components.
+`DonutChart`, `FunnelChart` and `BarList` take their slices as `data`, a list of `label` and `value` pairs:
+
+````md
+```vaneui
+DonutChart:
+  aria-label: Plans
+  data:
+    - { label: Pro, value: 54 }
+    - { label: Team, value: 28 }
+```
+````
+
+The fence takes the data props of each chart (`data`, `x`, `y`, `series`, `bars`, `lines`, `columns`, `value`, `label`, `group`, `size`), `format` as `Intl.NumberFormat` options, `locale`, `timeZone`, `min`, `max`, `height`, `highlight`, `referenceLines`, `referenceRanges` and `strings`. Functions (`format` as a function, `onValueClick`, `renderTooltip`) cannot be written in YAML. The props are checked before the chart renders, so a mistake in a fence never stops the document: rows that are not maps are left out, a prop of the wrong shape (a `format` that `Intl.NumberFormat` rejects, an unknown locale, a colour that is not a plain CSS colour) is dropped and the chart's default applies, and a chart without the data it needs (`x` and `data` for the x/y charts, `data` as a list of `label` and `value` pairs for `DonutChart`, `FunnelChart` and `BarList`) renders an error card in its place. The entries hold no hooks, so `chartsRegistry` works with the main `Md` in a Server Component; the charts are client components.
 
 With the untrusted level (`untrustedPreset` or `strictSanitizePolicy`), the fence passes only the boolean props, so a chart loses its data and shows the error card. Add the chart props to the policy with `chartFenceProps`; they are checked as above:
 
