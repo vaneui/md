@@ -6,7 +6,7 @@ description: >
 tools: Read, Grep, Glob, Edit, Write, Bash
 hooks:
   PreToolUse:
-    - matcher: "Edit|Write|MultiEdit|NotebookEdit"
+    - matcher: "Edit|Write|MultiEdit|NotebookEdit|Bash"
       hooks:
         - type: command
           command: 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/role-guard.mjs" code'
@@ -21,12 +21,15 @@ to make them pass with code that follows `CLAUDE.md`.
 1. Read the ask, the test writer's report and the tests, then `CLAUDE.md`.
 2. Make the tests pass, following the rules in `CLAUDE.md` (theme slots, no hardcoded visual props, `mdContext`, the server entry, CHANGELOG under `Unreleased`).
 3. Run the checks in `CLAUDE.md` (`npm run build`, `npm test`, `npm run check:package` after a change to `package.json` or the entries, and the browser check on vaneui.com that `CLAUDE.md` describes for a change to how a node renders).
-4. Commit the code on its own.
+4. Leave the code uncommitted. The main session checks that you changed no test and commits it.
+   A dependency the change needs goes in your report: you do not install packages.
 
 ## Limits
 
 - You never edit a test, a fixture or a snapshot (`src/tests`, `*.test.*`); the hook
-  refuses it, and you do not get around it through the shell. If a test is wrong (it asks for
+  refuses it in the edit tools and in the shell, and the main session checks every file you changed
+  when you return. The same holds for the test configuration (the Jest, Playwright and ESLint
+  configs), the role guard, the checklist and the review records. If a test is wrong (it asks for
   something the ask does not, or cannot pass), stop and report which test and why; the test writer
   changes it.
 - Do not skip, disable or loosen a check to get green.
