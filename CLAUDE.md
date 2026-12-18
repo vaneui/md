@@ -331,7 +331,7 @@ interface MdRendererTheme {
 
 ```ts
 {
-  mdBlockquote: { secondary: true, borderL: true },
+  mdBlockquote: { secondary: true, borderStart: true },
   mdCode:       { secondary: true, whitespaceNormal: true, breakWords: false },
   mdEm:         { italic: true },
   mdStrong:     { fontBold: true },
@@ -363,7 +363,7 @@ The slot spreads first, then `...rest` from Markdoc, then any hardcoded essentia
 <Md
   content={md}
   rendererTheme={{
-    mdBlockquote: { primary: true },        // appearance only — keeps left bar
+    mdBlockquote: { primary: true },        // appearance only — keeps the quote bar
     mdCode:       { success: true },
     mdEm:         { italic: false, fontBold: true },  // bold emphasis instead of italic
     mdFence:      { tertiary: true },        // code-block wrapper — does NOT affect blockquote
@@ -403,14 +403,14 @@ Only elements Markdoc creates for a built-in renderer get `mdContext`. A built-i
 When a user sets ANY truthy key in one of those groups for a given slot, all sibling keys from the defaults are dropped before merging. So:
 
 ```tsx
-// default mdBlockquote = { secondary: true, borderL: true }
+// default mdBlockquote = { secondary: true, borderStart: true }
 rendererTheme={{ mdBlockquote: { primary: true } }}
-// final: { primary: true, borderL: true }
+// final: { primary: true, borderStart: true }
 //   secondary dropped (appearance group); border-related kept (different group)
 
 rendererTheme={{ mdBlockquote: { border: true } }}
 // final: { secondary: true, border: true }
-//   borderL dropped (border group); appearance kept
+//   borderStart dropped (border group); appearance kept
 
 rendererTheme={{ mdBlockquote: { primary: true, border: true } }}
 // final: { primary: true, border: true }

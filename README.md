@@ -304,7 +304,7 @@ Each `Md*` renderer has a slot in `MdRendererTheme`. A slot holds boolean props 
 <Md
   content={md}
   rendererTheme={{
-    mdBlockquote: { primary: true },   // appearance only, keeps the left bar
+    mdBlockquote: { primary: true },   // appearance only, keeps the quote bar
     mdCode:       { success: true },
     mdFence:      { tertiary: true },  // code-block wrapper, separate from blockquote
   }}

@@ -185,7 +185,9 @@ export interface MdRendererTheme {
  * Md* renderers. Consumers can override per-renderer via <Md rendererTheme>.
  */
 export const defaultRendererTheme: MdRendererTheme = {
-  mdBlockquote: { secondary: true, borderL: true },
+  // The quote bar sits on the inline-start side: left in a left-to-right document, right in a
+  // right-to-left one.
+  mdBlockquote: { secondary: true, borderStart: true },
   // inline code wraps with the paragraph, so it stays inside a phone screen (VaneUI's Code keeps one
   // line by default). It takes the overflow-wrap of the text around it: `anywhere` in a Text, Title
   // or list, which lets a long token break and keeps the paragraph inside its column. Code's own
