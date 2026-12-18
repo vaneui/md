@@ -16,7 +16,9 @@
 // The roles' hook (.claude/hooks/role-guard.mjs) keeps the test writer and the implementer out of
 // `.claude/reviews/`; the main session saves the reviewer's verdict there word for word.
 //
-// npm-publish-stable.yml runs this file as it was in the reviewed commit, so a release commit cannot
+// npm-publish-stable.yml runs this file in a job of its own, before anything of the release commit
+// runs (no install, test or build), with Node alone. That job first checks that the record names one
+// commit of this branch and that this file is the same there and here, so a release commit cannot
 // weaken the check it is checked by. A release commit that rewrites the workflow itself still runs
 // its own workflow: only a branch ruleset on `prod` on GitHub stops that.
 import { execFileSync } from 'node:child_process';
@@ -78,13 +80,24 @@ if (!current) fail(`"${version}" is not a release version (x.y.z).`);
 const file = `.claude/reviews/${version}.md`;
 if (!existsSync(file)) fail(`No review of ${version}: run the reviewer agent over the release and save its record as ${file}.`);
 
-const record = readFileSync(file, 'utf8');
-const verdict = record.match(/^Verdict:\s*(.+)$/m)?.[1].trim();
-const commit = record.match(/^Commit:\s*([0-9a-f]{7,40})\s*$/m)?.[1];
-const range = record.match(/^Range:\s*(\S+?)\.\.\.?(\S+)/m);
+const lines = readFileSync(file, 'utf8').split(/\r?\n/);
+/**
+ * The value of the one line that starts with `key:`, in the exact form `key: value`. The workflow
+ * reads `Commit:` the same way, so the two never pick different lines.
+ * @param {string} key @param {RegExp} form @returns {string | null}
+ */
+function field(key, form) {
+  const found = lines.filter(line => line.startsWith(`${key}:`));
+  if (found.length > 1) fail(`${file} has ${found.length} "${key}:" lines; it needs exactly one.`);
+  return found.length ? (form.exec(found[0])?.[1] ?? null) : null;
+}
+const verdict = field('Verdict', /^Verdict: (\S.*)$/)?.trim();
+const commit = field('Commit', /^Commit: ([0-9a-f]{40})$/);
+const range = /^(\S+?)\.\.\.?(\S+)$/.exec(field('Range', /^Range: (\S+)/) ?? '');
 if (verdict !== 'pass') fail(`${file} says "Verdict: ${verdict ?? '(none)'}". A release needs "Verdict: pass".`);
-if (!commit) fail(`${file} names no reviewed commit ("Commit: <sha>").`);
+if (!commit) fail(`${file} names no reviewed commit ("Commit: <the full 40-character id>").`);
 if (!range) fail(`${file} names no reviewed range ("Range: v<previous version>..HEAD").`);
+if (commitOf(commit) !== commit) fail(`${file} names ${commit}, which is not a commit.`);
 
 // the review starts where the last release ended: the highest stable version below this one on npm
 /** @type {string} */
@@ -92,7 +105,7 @@ const name = JSON.parse(git('show', 'HEAD:package.json')).name;
 /** @type {string[]} */
 let published = [];
 try {
-  const listed = JSON.parse(execFileSync('npm', ['view', name, 'versions', '--json'], { encoding: 'utf8' }));
+  const listed = JSON.parse(execFileSync('npm', ['view', '--registry=https://registry.npmjs.org/', name, 'versions', '--json'], { encoding: 'utf8' }));
   published = Array.isArray(listed) ? listed : [listed];
 } catch (error) {
   fail(`Could not read the published versions of ${name} from npm: ${String(/** @type {Error} */ (error).message).split('\n')[0]}`);
