@@ -7,7 +7,7 @@ import { parseYamlFrontmatter } from '../yaml';
 import { untrustedPreset } from '../preset';
 import { strictSanitizePolicy } from '../sanitize';
 import { renderSpec, sanitizeSpecProps, type ComponentRegistry } from '../spec';
-import { fence, FORBIDDEN_ATTRIBUTES, FORBIDDEN_ELEMENTS, INHERITED_KEYS, PAYLOADS } from './fencePayloads';
+import { elementsWithOpener, fence, FORBIDDEN_ATTRIBUTES, FORBIDDEN_ELEMENTS, INHERITED_KEYS, OPENER_PAYLOADS, PAYLOADS } from './fencePayloads';
 
 // What a fence may produce in a client render, at both levels: the always-on
 // floor (no policy) and the untrusted level (untrustedPreset).
@@ -38,6 +38,13 @@ describe.each(LEVELS)('vaneui fence payloads, client render, %s', (_level, prese
     expect(container.querySelector(FORBIDDEN_ELEMENTS.join(','))).toBeNull();
     expect(forbiddenAttributes(container)).toEqual([]);
     if (!warns) expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  test.each(OPENER_PAYLOADS.map((p) => [p.name, p]))('%s: the link never keeps the opener', (_name, { yaml }) => {
+    const { container } = renderFence(yaml);
+    // The link itself still renders: only the keyword is dropped.
+    expect(container.querySelector('a[href="https://example.com/"]')).not.toBeNull();
+    expect(elementsWithOpener(container)).toEqual([]);
   });
 
   test('the same payloads are inert in the client <Md>', () => {

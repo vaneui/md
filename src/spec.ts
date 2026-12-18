@@ -28,9 +28,10 @@ const SHORTHAND_HEAD = /^[A-Z]/;
 //    markup: `tag` is honoured only for an allow-list of inert elements;
 //    `dangerouslySetInnerHTML`, `ref`, `srcDoc`, `httpEquiv` and every `on*`
 //    prop are dropped in any spelling; URL-bearing props must not carry a
-//    script-executing protocol, read the way a browser reads the URL. Every
-//    other prop passes, because an app's own registry components take props
-//    this package cannot know.
+//    script-executing protocol, read the way a browser reads the URL; `rel`
+//    loses the `opener` keyword, which would hand a page opened in a new tab
+//    this window. Every other prop passes, because an app's own registry
+//    components take props this package cannot know.
 // 2. Allow-list mode (`SanitizePolicy.knownPropsOnly`, on in
 //    `strictSanitizePolicy`) for untrusted content: only known props pass.
 
@@ -215,6 +216,30 @@ function classNameValue(value: unknown): string | undefined {
 }
 
 /**
+ * A `rel` value without the `opener` keyword, or `undefined` when nothing is left. `opener` gives
+ * a page opened with `target="_blank"` a handle on this window (`window.opener`), which it can
+ * send to another address (reverse tabnabbing); browsers drop that handle unless the link asks
+ * for it. A list or an object is read as the text the attribute would get. Keywords are split on
+ * any whitespace and compared in any case, so no spelling keeps it.
+ */
+function relValue(value: unknown): unknown {
+  let text: string;
+  if (typeof value === "string") {
+    text = value;
+  } else if (typeof value === "object" && value !== null) {
+    try {
+      text = String(value);
+    } catch {
+      return undefined;
+    }
+  } else {
+    return value;
+  }
+  const kept = text.split(/\s+/).filter((keyword) => keyword !== "" && keyword.toLowerCase() !== "opener");
+  return kept.length > 0 ? kept.join(" ") : undefined;
+}
+
+/**
  * The props of a `vaneui`-fence component that may reach it. Applies the
  * always-on floor, then the optional `policy` (see `SanitizePolicy`). Returns
  * a new object; `tag` comes back as a lower-case element name. `style` passes
@@ -240,6 +265,11 @@ export function sanitizeSpecProps(
     const name = normalizeName(key);
     if (URL_PROPS.has(name) && !isSafeUrlValue(name, value, policy)) continue;
     if (key === "style" && !isPlainObject(value)) continue;
+    if (name === "rel") {
+      const rel = relValue(value);
+      if (rel !== undefined) safe[key] = rel;
+      continue;
+    }
     if (key === "className") {
       const className = classNameValue(value);
       if (className !== undefined) safe.className = className;

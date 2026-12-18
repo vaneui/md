@@ -45,3 +45,31 @@ export const FORBIDDEN_ELEMENTS: readonly string[] = [...new Set(FORBIDDEN_TAGS.
 
 /** Attributes no payload may produce (lower case). */
 export const FORBIDDEN_ATTRIBUTES = /^(?:srcdoc|http-equiv|httpequiv|on.+)$/;
+
+/**
+ * Link payloads: a link that opens in a new tab and asks for `rel="opener"` gives the opened page
+ * `window.opener`, a handle on the reader's tab it can send to another address (reverse
+ * tabnabbing). Browsers drop the opener of a `target="_blank"` link by default; only the
+ * `opener` keyword brings it back, so no rendered element may carry it.
+ */
+export const OPENER_PAYLOADS: readonly FencePayload[] = [
+  { name: 'Link with rel: opener', yaml: 'Link:\n  href: https://example.com/\n  target: _blank\n  rel: opener\n  text: read' },
+  { name: 'Button with rel: opener', yaml: 'Button:\n  href: https://example.com/\n  target: _blank\n  rel: opener\n  text: read' },
+  { name: 'opener among other keywords, upper case', yaml: 'Link:\n  href: https://example.com/\n  target: _blank\n  rel: "nofollow OPENER external"\n  text: read' },
+  { name: 'opener after a tab and a newline', yaml: 'Link:\n  href: https://example.com/\n  target: _blank\n  rel: "nofollow\\topener\\nexternal"\n  text: read' },
+  { name: 'rel in another spelling', yaml: 'Link:\n  href: https://example.com/\n  target: _blank\n  REL: opener\n  text: read', warns: true },
+  { name: 'rel as a list', yaml: 'Button:\n  href: https://example.com/\n  target: _blank\n  rel: [opener]\n  text: read', warns: true },
+  { name: 'Card link with rel: opener', yaml: 'Card:\n  href: https://example.com/\n  target: _blank\n  rel: opener\n  children: read' },
+];
+
+/** The `rel` keywords of an attribute value, as the browser splits them (ASCII whitespace, any case). */
+export const relKeywords = (value: string): string[] =>
+  value.split(/[\t\n\f\r ]+/).filter((token) => token !== '').map((token) => token.toLowerCase());
+
+/** Elements of a rendered tree whose `rel` keeps the opener. */
+export const elementsWithOpener = (root: Element): Element[] =>
+  [...root.querySelectorAll('[rel], [REL]')].filter((el) => relKeywords(el.getAttribute('rel') ?? '').includes('opener'));
+
+/** The same check on server markup: every `rel="..."` value in it. */
+export const markupWithOpener = (html: string): string[] =>
+  [...html.matchAll(/\srel="([^"]*)"/gi)].map((match) => match[1]).filter((value) => relKeywords(value).includes('opener'));

@@ -5,7 +5,7 @@ import { Md } from '../components/md';
 import { defaultRegistry } from '../registry';
 import { parseYamlFrontmatter } from '../yaml';
 import { untrustedPreset } from '../preset';
-import { fence, FORBIDDEN_ELEMENTS, INHERITED_KEYS, PAYLOADS } from './fencePayloads';
+import { fence, FORBIDDEN_ELEMENTS, INHERITED_KEYS, markupWithOpener, OPENER_PAYLOADS, PAYLOADS } from './fencePayloads';
 
 // What a fence may produce in server-rendered HTML, where a <script> or an
 // <iframe srcdoc> in the markup runs as soon as the browser parses it.
@@ -31,6 +31,13 @@ describe.each(LEVELS)('vaneui fence payloads, server-rendered HTML, %s', (_level
     expect(html(yaml)).not.toMatch(FORBIDDEN_MARKUP);
     expect(html(yaml, renderToString)).not.toMatch(FORBIDDEN_MARKUP);
     if (!warns) expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  test.each(OPENER_PAYLOADS.map((p) => [p.name, p]))('%s: the link never keeps the opener', (_name, { yaml }) => {
+    const out = html(yaml);
+    expect(out).toMatch(/<a [^>]*href="https:\/\/example\.com\/"/);
+    expect(markupWithOpener(out)).toEqual([]);
+    expect(markupWithOpener(html(yaml, renderToString))).toEqual([]);
   });
 
   test('the script payload renders its text as escaped paragraph content', () => {
