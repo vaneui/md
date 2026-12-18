@@ -167,13 +167,21 @@ describe('MdStream renders the same document as <Md>', () => {
     expect(dom(<ServerMd content={content} {...props} />).innerHTML).toBe(expected.innerHTML);
   });
 
+  // A `vaneui` fence whose closing line has not arrived holds its last content that rendered
+  // (stream-fence.test.tsx), so at those steps the stream shows no error where <Md> shows one.
+  const insideVaneuiFence = (prefix: string) => {
+    const markers = prefix.split('\n').filter((line) => /^(```|~~~)/.test(line));
+    return markers.length % 2 === 1 && /^(```|~~~)vaneui/.test(markers[markers.length - 1]);
+  };
+
   test.each(parity)('%s, at every step of the stream', (_name, content, props = {}) => {
     const step = Math.max(1, Math.floor(content.length / 40));
     const { container, rerender } = render(<MdStream content="" {...props} />);
     for (let end = step; end < content.length + step; end += step) {
       const prefix = content.slice(0, end);
       rerender(<MdStream content={prefix} {...props} />);
-      expectSameDom(container, dom(<Md content={prefix} {...props} />));
+      if (insideVaneuiFence(prefix)) expect(container.textContent).not.toMatch(/spec parse error/);
+      else expectSameDom(container, dom(<Md content={prefix} {...props} />));
     }
     expect(container.textContent).toBe(dom(<Md content={content} {...props} />).textContent);
   });

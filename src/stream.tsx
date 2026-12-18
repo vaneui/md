@@ -1,9 +1,10 @@
-import Markdoc, { type RenderableTreeNode, type RenderableTreeNodes } from "@markdoc/markdoc";
+import Markdoc, { type Node, type RenderableTreeNode, type RenderableTreeNodes, type Tag } from "@markdoc/markdoc";
 import React from "react";
-import { finishMd, isPlainData, prepareMd, renderTree } from "./components/md";
+import { finishMd, isPlainData, prepareMd, renderTree, type PreparedMd } from "./components/md";
 import { withProviders } from "./components/md-client";
 import { RendererThemeContext } from "./context";
 import type { MdRenderContext } from "./renderContext";
+import { specError } from "./spec";
 import { splitBlocks } from "./splitBlocks";
 import type { MdProps } from "./types";
 
@@ -85,11 +86,120 @@ function renderBlocks(
   return renderTree(tree, mdContext, components);
 }
 
+const FENCE_MARKER = /(`{3,}|~{3,})/;
+const CLOSING_FENCE = /^(`{3,}|~{3,})[ \t]*$/;
+const BLANK = /^[ \t]*$/;
+
+/**
+ * The last fence of the document when the source ends inside it: no closing line yet, and nothing
+ * after it. Markdown leaves such a fence open to the end of the source, so while a model writes it
+ * its content is cut off anywhere.
+ */
+function openFence(ast: Node, source: string): Node | undefined {
+  let last: Node | undefined;
+  for (const node of ast.walk()) if (node.type === "fence") last = node;
+  if (!last || last.lines.length < 2) return undefined;
+  const start = last.lines[0];
+  const end = last.lines[last.lines.length - 1];
+  const lines = source.split(/\r\n?|\n/);
+  for (let line = end; line < lines.length; line++) if (!BLANK.test(lines[line])) return undefined;
+  if (end - 1 > start) {
+    // The last line of the fence closes it when it is a marker of the opening character, at least
+    // as long, after the indentation and quote markers of its container.
+    const opening = FENCE_MARKER.exec(lines[start] ?? "")?.[1];
+    const closing = CLOSING_FENCE.exec((lines[end - 1] ?? "").replace(/^[ \t>]*/, ""))?.[1];
+    if (opening && closing && closing[0] === opening[0] && closing.length >= opening.length) return undefined;
+  }
+  return last;
+}
+
+/** The child indexes from the root to the last tag of a `vaneui` fence with this content, in document order. */
+function fencePath(tree: RenderableTreeNodes, content: unknown): number[] | undefined {
+  let found: number[] | undefined;
+  const walk = (node: RenderableTreeNodes, path: number[]) => {
+    if (Array.isArray(node)) {
+      node.forEach((child, index) => walk(child, [...path, index]));
+      return;
+    }
+    if (!Markdoc.Tag.isTag(node)) return;
+    if (node.attributes.language === "vaneui" && node.attributes.content === content) found = path;
+    if (Array.isArray(node.children)) node.children.forEach((child, index) => walk(child, [...path, index]));
+  };
+  walk(tree, []);
+  return found;
+}
+
+/** A copy of `tree` with the node at `path` replaced, or removed when `replacement` is `undefined`. */
+function replaceAt(tree: RenderableTreeNodes, path: number[], replacement: RenderableTreeNode | undefined): RenderableTreeNodes {
+  if (path.length === 0) return replacement ?? null;
+  const [index, ...rest] = path;
+  const swap = (children: RenderableTreeNode[]) => {
+    const copy = children.slice();
+    if (rest.length > 0) copy[index] = replaceAt(children[index], rest, replacement) as RenderableTreeNode;
+    else if (replacement === undefined) copy.splice(index, 1);
+    else copy[index] = replacement;
+    return copy;
+  };
+  if (Array.isArray(tree)) return swap(tree);
+  const tag = tree as Tag;
+  return new Markdoc.Tag(tag.name, tag.attributes, swap(tag.children as RenderableTreeNode[]));
+}
+
+/** Whether a fence's YAML renders without an error card: it parses to a map, and no component in it reports an error. */
+function fenceRenders(content: string, mdContext: MdRenderContext): boolean {
+  let spec: unknown;
+  try {
+    spec = mdContext.parseFrontmatter?.(content);
+  } catch {
+    return false;
+  }
+  // Text or nothing: the key of the first component is still being written.
+  if (typeof spec !== "object" || spec === null || Array.isArray(spec)) return false;
+  return specError(spec, mdContext.registry, mdContext.sanitize) === undefined;
+}
+
+/** The fence `MdStream` holds: where it starts in the source, and its last tag that rendered without an error. */
+interface HeldFence {
+  start: number;
+  tag?: RenderableTreeNode;
+}
+
+/**
+ * While a `vaneui` fence streams, its YAML is cut off at every few characters: an open quote, a
+ * key without its value, a chart without its data, half of the closing line. Rendered as it is,
+ * each of those was an error card with the raw YAML, so the answer jumped, and the card replaced
+ * the components the fence had drawn, which unmounted them: an AccordionItem the reader had
+ * opened closed and lost its focus. Until the closing line arrives, the fence keeps the last
+ * content that rendered without an error, or renders nothing yet. A closed fence renders as in
+ * `<Md>`, errors included.
+ */
+function holdOpenFence(prepared: PreparedMd, mdContext: MdRenderContext, held: React.MutableRefObject<HeldFence | undefined>): RenderableTreeNodes {
+  const open = mdContext.parseFrontmatter ? openFence(prepared.ast, prepared.source) : undefined;
+  if (!open || open.attributes.language !== "vaneui") {
+    held.current = undefined;
+    return prepared.tree;
+  }
+  const start = open.lines[0];
+  if (held.current?.start !== start) held.current = { start };
+  const path = fencePath(prepared.tree, open.attributes.content);
+  if (!path) return prepared.tree;
+  let tag: RenderableTreeNodes = prepared.tree;
+  for (const index of path) tag = Array.isArray(tag) ? tag[index] : (tag as Tag).children[index];
+  const content = Markdoc.Tag.isTag(tag) ? tag.attributes.content : undefined;
+  if (typeof content === "string" && fenceRenders(content, mdContext)) {
+    held.current.tag = tag as RenderableTreeNode;
+    return prepared.tree;
+  }
+  return replaceAt(prepared.tree, path, held.current.tag);
+}
+
 /**
  * Streaming `<Md>`: renders growing Markdown as one document, so the output is
  * the same as `<Md>` for the same source. Every update parses and transforms
  * the whole source, and React renders again only the top-level blocks whose
- * transformed content changed.
+ * transformed content changed. The one difference is a `vaneui` fence whose
+ * closing line has not arrived yet: it shows the last content that rendered
+ * without an error instead of an error card (see `holdOpenFence`).
  */
 export const MdStream: React.FC<MdProps> = (props) => {
   const inheritedTheme = React.useContext(RendererThemeContext);
@@ -97,5 +207,7 @@ export const MdStream: React.FC<MdProps> = (props) => {
   // Props such as `rendererTheme` and `config` are often new objects with the same content on every render.
   const mdContext = useSame(prepared.mdContext);
   const components = useSame(prepared.components);
-  return finishMd({ ...prepared, mdContext }, renderBlocks(prepared.tree, mdContext, components), withProviders);
+  const held = React.useRef<HeldFence | undefined>(undefined);
+  const tree = holdOpenFence(prepared, mdContext, held);
+  return finishMd({ ...prepared, mdContext }, renderBlocks(tree, mdContext, components), withProviders);
 };

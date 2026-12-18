@@ -1,4 +1,4 @@
-import Markdoc, { type Config, type RenderableTreeNodes } from "@markdoc/markdoc";
+import Markdoc, { type Config, type Node, type RenderableTreeNodes } from "@markdoc/markdoc";
 import React from "react";
 import { MdProps, MdConfig } from "../types";
 import { defaultNodesConfig, defaultComponents, defaultTagsConfig } from "../config/default-config";
@@ -63,6 +63,9 @@ export interface PreparedMd {
   parseError?: string;
   /** Style sheets the presets contribute. */
   styles: readonly string[];
+  /** The parsed document and the source it was parsed from (`MdStream` reads where its last fence ends). */
+  ast: Node;
+  source: string;
 }
 
 /** Parses and transforms `content` the way `<Md>` does: presets, frontmatter, config merge, the `transform` hook. */
@@ -127,6 +130,8 @@ export function prepareMd(rawProps: MdProps, baseTheme: MdRendererTheme): Prepar
     components: mergedConfig.components ?? {},
     parseError,
     styles: resolvedPreset?.styles ?? [],
+    ast,
+    source: content,
   };
 }
 

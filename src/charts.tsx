@@ -14,6 +14,7 @@ import {
   StatusTracker,
 } from "@vaneui/charts";
 import { MdError } from "./components/errors/MdError";
+import { FENCE_CHECK, type FenceCheck } from "./fenceCheck";
 import type { ComponentRegistry } from "./spec";
 
 // The charts of `@vaneui/charts` for `vaneui` fences. A fence's props come from author-written
@@ -338,6 +339,12 @@ function fenceChart(name: string, Component: Chart, prepare: (props: Props) => P
     return <Component {...prepared.props} />;
   };
   FenceChart.displayName = `Fence${name}`;
+  // The same check, for `MdStream`: a chart fence that is still streaming has no data yet.
+  const check: FenceCheck = (props) => {
+    const prepared = prepare(props);
+    return "error" in prepared ? prepared.error : undefined;
+  };
+  Object.defineProperty(FenceChart, FENCE_CHECK, { value: check });
   return FenceChart;
 }
 
