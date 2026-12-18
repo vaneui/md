@@ -2,6 +2,7 @@ import React from 'react';
 import { render } from '@testing-library/react';
 import Markdoc from '@markdoc/markdoc';
 import { Md } from '../components/md';
+import { MdStream } from '../stream';
 import { defaultNodesConfig } from '../config/default-config';
 import { headingAnchors, rewriteLinks, visit, composeTransforms } from '../transform';
 
@@ -166,5 +167,64 @@ describe('headingAnchors ids', () => {
     const read = (container: HTMLElement) => Array.from(container.querySelectorAll('h2')).map((heading) => heading.id);
     expect(read(first)).toEqual(['setup', 'setup-1']);
     expect(read(second)).toEqual(['setup', 'setup-1']);
+  });
+});
+
+describe('headingAnchors prefix: several documents on one page', () => {
+  const doc = '## Setup\n\nFirst.\n\n## Setup\n\nAgain.\n\n## Usage';
+  const ids = (root: ParentNode) => Array.from(root.querySelectorAll('[id]')).map((el) => el.id);
+
+  it('puts the prefix before every id it makes, repeats included', () => {
+    const { container } = render(<Md content={doc} transform={headingAnchors({ prefix: 'm2-' })} />);
+    expect(ids(container)).toEqual(['m2-setup', 'm2-setup-1', 'm2-usage']);
+  });
+
+  it('prefixes the self-anchor and the ids of a custom slug', () => {
+    const { container } = render(
+      <Md content={doc} transform={headingAnchors({ prefix: 'm2-', link: true, slug: (text) => text.toUpperCase() })} />,
+    );
+    const headings = Array.from(container.querySelectorAll('h2'));
+    expect(headings.map((heading) => heading.id)).toEqual(['m2-SETUP', 'm2-SETUP-1', 'm2-USAGE']);
+    expect(headings.map((heading) => heading.querySelector('a')?.getAttribute('href'))).toEqual(['#m2-SETUP', '#m2-SETUP-1', '#m2-USAGE']);
+  });
+
+  it('keeps an id the document sets as written, and never hands out the same id twice', () => {
+    const { container } = render(
+      <Md content={'## Setup {% #custom %}\n\n## Other {% #m2-setup %}\n\n## Setup'} transform={headingAnchors({ prefix: 'm2-' })} />,
+    );
+    expect(ids(container)).toEqual(['custom', 'm2-setup', 'm2-setup-1']);
+  });
+
+  it('gives no id to a heading with nothing to slug, prefix or not', () => {
+    const { container } = render(<Md content={'## !!!'} transform={headingAnchors({ prefix: 'm2-' })} />);
+    expect(ids(container)).toEqual([]);
+  });
+
+  // Two chat messages, each with a "Setup" heading: every id on the page is unique, and each
+  // self-anchor leads to the heading in its own document.
+  it.each<[string, typeof Md | typeof MdStream]>([
+    ['Md', Md],
+    ['MdStream', MdStream],
+  ])('%s: two documents with their own prefixes share no id, and each anchor leads into its own document', (_, Component) => {
+    const page = render(
+      <>
+        <div data-testid="first">
+          <Component content={doc} transform={headingAnchors({ prefix: 'msg-1-', link: true })} />
+        </div>
+        <div data-testid="second">
+          <Component content={doc} transform={headingAnchors({ prefix: 'msg-2-', link: true })} />
+        </div>
+      </>,
+    );
+    const all = ids(page.container);
+    expect(all).toHaveLength(6);
+    expect(new Set(all).size).toBe(all.length);
+    for (const testId of ['first', 'second']) {
+      const document_ = page.getByTestId(testId);
+      for (const anchor of document_.querySelectorAll('h2 > a')) {
+        const target = page.container.ownerDocument.getElementById(anchor.getAttribute('href')!.slice(1));
+        expect(document_.contains(target)).toBe(true);
+      }
+    }
   });
 });

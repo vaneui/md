@@ -1,6 +1,7 @@
 import React from "react";
 import { ComponentKeys } from "@vaneui/ui";
 import type { SanitizePolicy } from "./sanitize";
+import { fenceCheckOf } from "./fenceCheck";
 
 export interface ComponentSpec {
   component: string;
@@ -28,9 +29,10 @@ const SHORTHAND_HEAD = /^[A-Z]/;
 //    markup: `tag` is honoured only for an allow-list of inert elements;
 //    `dangerouslySetInnerHTML`, `ref`, `srcDoc`, `httpEquiv` and every `on*`
 //    prop are dropped in any spelling; URL-bearing props must not carry a
-//    script-executing protocol, read the way a browser reads the URL. Every
-//    other prop passes, because an app's own registry components take props
-//    this package cannot know.
+//    script-executing protocol, read the way a browser reads the URL; `rel`
+//    loses the `opener` keyword, which would hand a page opened in a new tab
+//    this window. Every other prop passes, because an app's own registry
+//    components take props this package cannot know.
 // 2. Allow-list mode (`SanitizePolicy.knownPropsOnly`, on in
 //    `strictSanitizePolicy`) for untrusted content: only known props pass.
 
@@ -215,6 +217,30 @@ function classNameValue(value: unknown): string | undefined {
 }
 
 /**
+ * A `rel` value without the `opener` keyword, or `undefined` when nothing is left. `opener` gives
+ * a page opened with `target="_blank"` a handle on this window (`window.opener`), which it can
+ * send to another address (reverse tabnabbing); browsers drop that handle unless the link asks
+ * for it. A list or an object is read as the text the attribute would get. Keywords are split on
+ * any whitespace and compared in any case, so no spelling keeps it.
+ */
+function relValue(value: unknown): unknown {
+  let text: string;
+  if (typeof value === "string") {
+    text = value;
+  } else if (typeof value === "object" && value !== null) {
+    try {
+      text = String(value);
+    } catch {
+      return undefined;
+    }
+  } else {
+    return value;
+  }
+  const kept = text.split(/\s+/).filter((keyword) => keyword !== "" && keyword.toLowerCase() !== "opener");
+  return kept.length > 0 ? kept.join(" ") : undefined;
+}
+
+/**
  * The props of a `vaneui`-fence component that may reach it. Applies the
  * always-on floor, then the optional `policy` (see `SanitizePolicy`). Returns
  * a new object; `tag` comes back as a lower-case element name. `style` passes
@@ -240,6 +266,11 @@ export function sanitizeSpecProps(
     const name = normalizeName(key);
     if (URL_PROPS.has(name) && !isSafeUrlValue(name, value, policy)) continue;
     if (key === "style" && !isPlainObject(value)) continue;
+    if (name === "rel") {
+      const rel = relValue(value);
+      if (rel !== undefined) safe[key] = rel;
+      continue;
+    }
     if (key === "className") {
       const className = classNameValue(value);
       if (className !== undefined) safe.className = className;
@@ -350,6 +381,39 @@ export function renderSpec(
   // rendered component still receives it unless the policy drops it.
   const reactKey = obj.id != null ? String(obj.id) : key;
   return React.createElement(Component, { ...safeProps, key: reactKey }, resolvedChildren);
+}
+
+/**
+ * The first error card a spec would render: the message a registry component's fence check
+ * (`FENCE_CHECK`) returns for the props the fence passes it, or `undefined` when every component
+ * renders. Walks the spec the way `renderSpec` does (shorthand, depth cap, `allowComponents`,
+ * sanitized props). Internal: `MdStream` holds a streaming fence while this finds an error.
+ */
+export function specError(
+  spec: unknown,
+  registry: ComponentRegistry,
+  sanitize?: SanitizePolicy,
+  depth = 0,
+): string | undefined {
+  if (depth > MAX_DEPTH) return undefined;
+  if (depth === 0) spec = expandShorthand(spec);
+  if (spec == null || typeof spec !== "object" || Array.isArray(spec)) return undefined;
+  const obj = spec as ComponentSpec;
+  if (typeof obj.component !== "string") return undefined;
+  if (sanitize?.allowComponents && !sanitize.allowComponents.includes(obj.component)) return undefined;
+  const Component = registeredComponent(registry, obj.component);
+  if (!Component) return undefined;
+  const { component: _ignored, text: _text, children, ...props } = obj;
+  void _ignored;
+  void _text;
+  const error = fenceCheckOf(Component)?.(sanitizeSpecProps(props, sanitize));
+  if (error !== undefined) return error;
+  if (!Array.isArray(children)) return undefined;
+  for (const child of children) {
+    const childError = specError(child, registry, sanitize, depth + 1);
+    if (childError !== undefined) return childError;
+  }
+  return undefined;
 }
 
 /**

@@ -91,6 +91,16 @@ export interface HeadingAnchorsOptions {
    * heading renderer instead of enabling this.
    */
   link?: boolean;
+  /**
+   * Text put before every id this transform makes, repeats included
+   * (`prefix: "msg-2-"` gives `msg-2-setup`, `msg-2-setup-1`). Ids are unique
+   * within one document only, so give each document on a page its own prefix
+   * when several of them show the same headings (a chat, a list of comments):
+   * otherwise both get `id="setup"` and the second one's anchor scrolls to the
+   * first. Ids the document sets itself (`{% #my-id %}`) stay as written.
+   * Default `""`.
+   */
+  prefix?: string;
 }
 
 /**
@@ -98,11 +108,12 @@ export interface HeadingAnchorsOptions {
  * (inline code included), and optionally wrap the heading content in a
  * self-anchor (not when the heading holds a link). An id is used once per document: a repeated slug gets `-1`,
  * `-2` and so on, counting the ids headings already carry. A heading whose
- * slug is empty gets no id. Targets the default heading renderer name
- * (`MdHeading`) unless `name` is given.
+ * slug is empty gets no id. `prefix` goes before every generated id, so
+ * documents on one page keep their ids apart. Targets the default heading
+ * renderer name (`MdHeading`) unless `name` is given.
  */
 export function headingAnchors(options: HeadingAnchorsOptions = {}): MdTransform {
-  const { name = "MdHeading", slug = slugify, link = false } = options;
+  const { name = "MdHeading", slug = slugify, link = false, prefix = "" } = options;
   return (tree) => {
     // Every id in use, with the number of suffixed copies handed out for it. New for each document.
     const used = new Map<string, number>();
@@ -128,7 +139,7 @@ export function headingAnchors(options: HeadingAnchorsOptions = {}): MdTransform
         if (!text) return;
         const base = slug(text);
         if (!base) return;
-        id = unique(base);
+        id = unique(prefix + base);
         tag.attributes.id = id;
       }
       // A link inside the self-anchor would nest <a> in <a>, which the HTML parser splits apart.

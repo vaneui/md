@@ -420,6 +420,23 @@ describe('SanitizePolicy — allow-list mode and widening it on purpose', () => 
     expect(sanitizeSpecProps({ target: 'checkout-frame' })).toEqual({ target: 'checkout-frame' });
   });
 
+  it('drops the opener keyword from rel at every level, in any spelling, and keeps the others', () => {
+    const levels = [undefined, strictSanitizePolicy, { ...strictSanitizePolicy, allowedProps: ['rel'] }];
+    for (const policy of levels) {
+      expect(sanitizeSpecProps({ target: '_blank', rel: 'opener' }, policy)).toEqual({ target: '_blank' });
+      expect(sanitizeSpecProps({ rel: 'OPENER' }, policy)).toEqual({});
+      expect(sanitizeSpecProps({ rel: 'nofollow Opener\texternal' }, policy)).toEqual({ rel: 'nofollow external' });
+      expect(sanitizeSpecProps({ rel: '  noopener  ' }, policy)).toEqual({ rel: 'noopener' });
+      expect(sanitizeSpecProps({ rel: 'noopener noreferrer' }, policy)).toEqual({ rel: 'noopener noreferrer' });
+    }
+    // The floor passes other spellings and lists, so it reads them as the attribute would.
+    expect(sanitizeSpecProps({ REL: 'opener', Rel: 'me opener' })).toEqual({ Rel: 'me' });
+    expect(sanitizeSpecProps({ rel: ['opener'] })).toEqual({});
+    // React writes a list as its comma-joined text: `x, opener` would end in the opener keyword.
+    expect(sanitizeSpecProps({ rel: ['x', ' opener'] })).toEqual({ rel: 'x,' });
+    expect(sanitizeSpecProps({ rel: { toString: () => 'opener' } })).toEqual({});
+  });
+
   it('allowedProps passes extra props with any value, but never past the floor', () => {
     const policy = {
       ...strictSanitizePolicy,

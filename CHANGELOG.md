@@ -8,6 +8,59 @@ the release commit.
 
 ## Unreleased
 
+### Security
+
+- A `vaneui` fence can no longer give a link `rel="opener"`. The fence props passed `rel` through
+  at every sanitize level, `untrustedPreset` included, so a fence with `target: _blank` and
+  `rel: opener` on a `Link`, `Button` or `Card` opened a page that kept a handle on the reader's
+  tab and could send it to another address. The sanitizer now drops the `opener` keyword from
+  `rel` in any case and spelling (`REL`, `Rel`, a list, extra whitespace) and keeps the others, so
+  the components' own `noopener noreferrer` applies again.
+
+### Added
+
+- `headingAnchors({ prefix })` puts a prefix before every id the transform makes, repeats and
+  self-anchors included. Ids were unique within one document only, so a page that showed two
+  documents with the same heading (two chat messages with a "Setup" section) gave both
+  `id="setup"`, and the second one's anchor link scrolled to the first. Ids a document sets itself
+  stay as written.
+
+### Changed
+
+- The default theme of `prismHighlighter()` reads at 4.5:1 or more for every token. It was the
+  stock GitHub light theme, whose comments, numbers and keywords were 2.6 to 2.7:1 on its
+  background and its strings and functions 4.3:1, with namespace prefixes drawn at 0.7 opacity.
+  The new default keeps the same hues, darkened to 4.75:1 or more, and draws every token at full
+  opacity. `prismHighlighter({ theme })` still takes any theme.
+- The quote bar of `mdBlockquote` in `defaultRendererTheme` is `borderStart` instead of
+  `borderL`, so it sits on the right in a right-to-left document, where it stayed on the left. A
+  `rendererTheme` that sets `borderL` keeps the left bar.
+- The box that scrolls a Markdown table is a group named "Table" (`role="group"`) instead of a
+  region. A region is a landmark, so a page with two tables listed two landmarks of the same
+  name.
+
+### Fixed
+
+- Code reads left to right in a right-to-left document. Inline code and code blocks took the page
+  direction, so `foo(1, 2);` showed as `;foo(1, 2)` in an Arabic or Hebrew page. Inline code and
+  the box that scrolls a code block are now `dir="ltr"`, whatever renders the code; the code
+  block card keeps the page direction.
+- `MdStream` no longer flashes error cards while a `vaneui` fence streams in. Each update rendered
+  the open fence as it stood, so a half-written key or a chart without its data yet showed a parse
+  error or a "needs `data`" card that went away a few characters later, and a component that was
+  already on screen (an open AccordionItem) was replaced. The open fence now keeps its last
+  content that renders (nothing before that) until it renders again or closes; a closed fence and
+  `<Md>` show errors as before. A stream that stops inside a fence keeps that last content.
+- A long URL or token in an error card wraps inside the card. The message was bare text in the
+  Card, where a token cannot break, so a broken fence that quoted a long URL made a 320px page
+  458px wide. The message is now in a `Text`, for every error card: fences, frontmatter, tag
+  syntax, missing partials and charts without data.
+- The box that scrolls a code block has a name. It was a tab stop with no role and no name; it is
+  now a group named after the language ("Code, js", or "Code" without one).
+- The README said `DonutChart`, `FunnelChart` and `BarList` fences take `items`; written that way
+  they showed an error card. It now says `data`, a list of `label` and `value` pairs, with an
+  example.
+
 ## 1.6.1
 
 `2026-12-16`

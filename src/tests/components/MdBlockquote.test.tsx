@@ -24,8 +24,8 @@ describe('MdBlockquote Component', () => {
     expect(cardElement).toHaveClass('vane-squircle', 'rounded-(--br-squircle)');
     expect(cardElement).toHaveClass('flex-col');
     expect(cardElement).toHaveClass('bg-(--bg-color)', 'text-(--text-color)', 'border-(--border-color)');
-    // borderL-only (noBorder suppresses full border, borderL adds left accent)
-    expect(cardElement).toHaveClass('border-l-[length:var(--bw)]');
+    // borderStart only: the accent bar on the inline-start side (left in LTR, right in RTL)
+    expect(cardElement).toHaveClass('border-s-[length:var(--bw)]');
     expect(cardElement).not.toHaveClass('border-[length:var(--bw)]');
     // secondary appearance for subtle blockquote look
     expect(cardElement).toHaveAttribute('data-appearance', 'secondary');

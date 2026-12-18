@@ -280,7 +280,19 @@ Card:
 ```
 ````
 
-The fence takes the data props of each chart (`data`, `x`, `y`, `series`, `bars`, `lines`, `columns`, `value`, `label`, `group`, `size`), `format` as `Intl.NumberFormat` options, `locale`, `timeZone`, `min`, `max`, `height`, `highlight`, `referenceLines`, `referenceRanges` and `strings`. Functions (`format` as a function, `onValueClick`, `renderTooltip`) cannot be written in YAML. The props are checked before the chart renders, so a mistake in a fence never stops the document: rows that are not maps are left out, a prop of the wrong shape (a `format` that `Intl.NumberFormat` rejects, an unknown locale, a colour that is not a plain CSS colour) is dropped and the chart's default applies, and a chart without the data it needs (`x` and `data` for the x/y charts, `items` with a label and a value for `DonutChart`, `FunnelChart` and `BarList`) renders an error card in its place. The entries hold no hooks, so `chartsRegistry` works with the main `Md` in a Server Component; the charts are client components.
+`DonutChart`, `FunnelChart` and `BarList` take their slices as `data`, a list of `label` and `value` pairs:
+
+````md
+```vaneui
+DonutChart:
+  aria-label: Plans
+  data:
+    - { label: Pro, value: 54 }
+    - { label: Team, value: 28 }
+```
+````
+
+The fence takes the data props of each chart (`data`, `x`, `y`, `series`, `bars`, `lines`, `columns`, `value`, `label`, `group`, `size`), `format` as `Intl.NumberFormat` options, `locale`, `timeZone`, `min`, `max`, `height`, `highlight`, `referenceLines`, `referenceRanges` and `strings`. Functions (`format` as a function, `onValueClick`, `renderTooltip`) cannot be written in YAML. The props are checked before the chart renders, so a mistake in a fence never stops the document: rows that are not maps are left out, a prop of the wrong shape (a `format` that `Intl.NumberFormat` rejects, an unknown locale, a colour that is not a plain CSS colour) is dropped and the chart's default applies, and a chart without the data it needs (`x` and `data` for the x/y charts, `data` as a list of `label` and `value` pairs for `DonutChart`, `FunnelChart` and `BarList`) renders an error card in its place. The entries hold no hooks, so `chartsRegistry` works with the main `Md` in a Server Component; the charts are client components.
 
 With the untrusted level (`untrustedPreset` or `strictSanitizePolicy`), the fence passes only the boolean props, so a chart loses its data and shows the error card. Add the chart props to the policy with `chartFenceProps`; they are checked as above:
 
@@ -304,7 +316,7 @@ Each `Md*` renderer has a slot in `MdRendererTheme`. A slot holds boolean props 
 <Md
   content={md}
   rendererTheme={{
-    mdBlockquote: { primary: true },   // appearance only, keeps the left bar
+    mdBlockquote: { primary: true },   // appearance only, keeps the quote bar
     mdCode:       { success: true },
     mdFence:      { tertiary: true },  // code-block wrapper, separate from blockquote
   }}
@@ -415,6 +427,8 @@ import { prismHighlighter } from "@vaneui/md/prism";
 <Md content={md} highlight={prismHighlighter()} />
 ```
 
+Its default theme is a light GitHub-style theme whose token colors read at 4.5:1 or more on its background (WCAG AA). `prismHighlighter({ theme })` takes any prism-react-renderer theme instead; check the contrast of the one you pick.
+
 Shiki uses a synchronous core, so you import the languages and themes you need and pass them in:
 
 ```tsx
@@ -435,7 +449,7 @@ const highlight = Object.assign((code: string) => <MyCode code={code} />, { back
 
 `prism-react-renderer` bundles a fixed set of languages, and `bash` is not one of them: a `bash` fence renders in the theme's plain color. To add a grammar, load it from `prismjs` onto the `Prism` instance `prism-react-renderer` exports, as its documentation shows. Set `globalThis.Prism` to that instance in one module, then import `prismjs/components/prism-bash` after it.
 
-Whatever renders the code, the code block puts it in one focusable box that scrolls sideways, so a line wider than the block (on a phone, say) scrolls there instead of widening the page, and a keyboard user can scroll it. The code is laid out at least as wide as that box, so a background the highlighter sets runs under the whole line. A custom engine does not need to make its own output scroll or take focus.
+Whatever renders the code, the code block puts it in one focusable box that scrolls sideways, so a line wider than the block (on a phone, say) scrolls there instead of widening the page, and a keyboard user can scroll it. The box is a group named after the language ("Code, js", or "Code" without one), so the screen reader says where the focus is; Markdown tables scroll in a group named "Table" the same way. The code is laid out at least as wide as that box, so a background the highlighter sets runs under the whole line. A custom engine does not need to make its own output scroll or take focus.
 
 ## Presets and createMd()
 
@@ -469,6 +483,7 @@ With or without a policy, a fence cannot run script or inject markup:
 - `dangerouslySetInnerHTML`, `ref`, `srcDoc`, `httpEquiv` and every prop whose name starts with `on` are dropped, in any spelling (`srcdoc`, `ONCLICK`, `http-equiv`).
 - `javascript:`, `vbscript:` and non-image `data:` URLs are dropped from every URL-bearing prop (`href`, `src`, `srcSet`, `poster`, `action`, `formAction`, `xlinkHref`, `ping`, `cite`, `background`, `data` and the like). The scheme is read the way a browser reads it, ignoring control characters and whitespace, so `java<Tab>script:` is caught too.
 - `style` passes only as a map and `className` only as text (a list is joined with spaces), so a fence such as `style: "color: red"` cannot stop the render.
+- `rel` loses the `opener` keyword, in any case. A link that opens in a new tab with `rel: opener` would give the opened page a handle on the reader's tab, which it could send to another address.
 
 Every other prop passes at this level, including `className`, `id`, `style` objects and the props of your own registry components. That suits documents you write yourself. It is not enough for content from users or a model: a fence can still restyle or reposition a component, set ids, and pass any prop a registry component accepts.
 
@@ -546,11 +561,13 @@ import { Md, headingAnchors } from "@vaneui/md";
 
 The slug is lower case, drops punctuation and turns whitespace and `_` into `-`. It keeps the letters and digits of every script. An id is used once per document: repeats are numbered, counting the ids headings already carry (`## Title {% #my-id %}`). A heading with nothing left to slug (only punctuation or emoji) gets no id.
 
-It accepts `{ slug, link, name }`. Pass `slug` to match your own anchor convention (for example a docs site whose table of contents computes ids a specific way; repeats of the slug it returns are still numbered), `link: true` to wrap each heading in a plain `<a href="#id">` (a heading that holds a link of its own keeps only the id, since links cannot nest), and `name` when you render headings under a non-default component name.
+It accepts `{ slug, link, name, prefix }`. Pass `slug` to match your own anchor convention (for example a docs site whose table of contents computes ids a specific way; repeats of the slug it returns are still numbered), `link: true` to wrap each heading in a plain `<a href="#id">` (a heading that holds a link of its own keeps only the id, since links cannot nest), and `name` when you render headings under a non-default component name.
 
 ```tsx
 <Md content={md} transform={headingAnchors({ slug: myToId, link: true })} />
 ```
+
+Ids are unique within one document, not across the page. When a page shows several documents with the same headings (chat messages, comments), give each its own `prefix`, which goes before every id the transform makes: `headingAnchors({ prefix: `msg-${message.id}-` })` gives `msg-12-setup`. Without one, both documents get `id="setup"` and the second one's anchor link scrolls to the first. Ids a document sets itself stay as written.
 
 ## Streaming
 
@@ -566,6 +583,8 @@ const highlight = prismHighlighter();
 ```
 
 The output is the same as `<Md>` for the same source at every step: the source is rendered as one document in one wrapper, so a loose list keeps its numbering, `{% if %}` hides its content, and reference links, frontmatter variables, partials and a `transform` hook work across blocks.
+
+One thing differs while a `vaneui` fence streams. Until its closing line arrives, its YAML is cut off anywhere (an open quote, a key without its value, a chart without its data), which `<Md>` would show as an error card. `MdStream` keeps the last content of the fence that rendered without an error instead, or nothing until the first one does, so the components grow as the YAML arrives, keep their state (an opened accordion item stays open) and the answer does not jump. Once the fence closes it renders as in `<Md>`, errors included. A stream that stops inside a fence keeps that last content; render the finished text with `<Md>` to show its errors.
 
 On every update `MdStream` parses and transforms the whole source, then React renders again only the top-level blocks (a paragraph, a list, a table, a code fence) whose transformed content changed. An unchanged block keeps its DOM nodes and component state, and its code is not highlighted again. That parse takes time in proportion to the length of the source (around 10ms per 10,000 characters measured in Node), so for long outputs update once per animation frame instead of once per token.
 

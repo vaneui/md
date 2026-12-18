@@ -30,9 +30,9 @@ describe('rendererTheme — default visuals (regression)', () => {
     expect(codeEl).toHaveAttribute('data-appearance', 'secondary');
   });
 
-  test('blockquote Card renders with secondary + left bar by default', () => {
+  test('blockquote Card renders with secondary + a bar on the inline-start side by default', () => {
     const { container } = render(<Md content="> quoted text" />);
-    const cardEl = container.querySelector('.border-l-\\[length\\:var\\(--bw\\)\\]');
+    const cardEl = container.querySelector('.border-s-\\[length\\:var\\(--bw\\)\\]');
     expect(cardEl).toHaveAttribute('data-appearance', 'secondary');
     expect(cardEl).not.toHaveClass('border-[length:var(--bw)]');
   });
@@ -79,25 +79,25 @@ describe('rendererTheme — per-renderer overrides via prop', () => {
     expect(codeEl).toHaveAttribute('data-appearance', 'success');
   });
 
-  test('rendererTheme.mdBlockquote overrides Card appearance only — keeps left bar', () => {
+  test('rendererTheme.mdBlockquote overrides Card appearance only — keeps the quote bar', () => {
     const { container } = render(
       <Md
         content="> quoted"
         rendererTheme={{ mdBlockquote: { primary: true } }}
       />
     );
-    const cardEl = container.querySelector('.border-l-\\[length\\:var\\(--bw\\)\\]');
+    const cardEl = container.querySelector('.border-s-\\[length\\:var\\(--bw\\)\\]');
     expect(cardEl).toHaveAttribute('data-appearance', 'primary');
   });
 
-  test('rendererTheme.mdBlockquote with border:true clears noBorder/borderL group', () => {
+  test('rendererTheme.mdBlockquote with border:true clears noBorder/borderStart group', () => {
     const { container } = render(
       <Md
         content="> quoted"
         rendererTheme={{ mdBlockquote: { border: true } }}
       />
     );
-    expect(container.querySelector('.border-l-\\[length\\:var\\(--bw\\)\\]')).toBeNull();
+    expect(container.querySelector('.border-s-\\[length\\:var\\(--bw\\)\\]')).toBeNull();
     const card = container.querySelector('.vane-card');
     expect(card).toHaveClass('border-[length:var(--bw)]');
   });
@@ -138,7 +138,7 @@ describe('rendererTheme — per-renderer overrides via prop', () => {
     );
     const fenceCard = container.querySelector('pre')?.closest('.vane-card');
     expect(fenceCard).toHaveAttribute('data-appearance', 'success');
-    const blockquoteCard = container.querySelector('.border-l-\\[length\\:var\\(--bw\\)\\]');
+    const blockquoteCard = container.querySelector('.border-s-\\[length\\:var\\(--bw\\)\\]');
     expect(blockquoteCard).toHaveAttribute('data-appearance', 'secondary');
   });
 });
@@ -157,7 +157,7 @@ describe('rendererTheme — multiple renderer overrides at once', () => {
     );
     const codeEl = container.querySelector('.font-mono[data-appearance]');
     expect(codeEl).toHaveAttribute('data-appearance', 'success');
-    const blockquoteCard = container.querySelector('.border-l-\\[length\\:var\\(--bw\\)\\]');
+    const blockquoteCard = container.querySelector('.border-s-\\[length\\:var\\(--bw\\)\\]');
     expect(blockquoteCard).toHaveAttribute('data-appearance', 'danger');
   });
 });
@@ -228,7 +228,7 @@ describe('mergeRendererTheme — group-aware merge utility', () => {
     });
     expect(merged.mdBlockquote).toEqual({
       primary: true,
-      borderL: true,
+      borderStart: true,
     });
     expect((merged.mdBlockquote as Record<string, unknown>).secondary).toBeUndefined();
   });
@@ -239,7 +239,7 @@ describe('mergeRendererTheme — group-aware merge utility', () => {
     });
     const bq = merged.mdBlockquote as Record<string, unknown>;
     expect(bq.border).toBe(true);
-    expect(bq.borderL).toBeUndefined();
+    expect(bq.borderStart).toBeUndefined();
     expect(bq.noBorder).toBeUndefined();
     expect(bq.secondary).toBe(true);
   });
@@ -267,7 +267,7 @@ describe('mergeRendererTheme — group-aware merge utility', () => {
     expect(bq.border).toBe(true);
     expect(bq.secondary).toBeUndefined();
     expect(bq.noBorder).toBeUndefined();
-    expect(bq.borderL).toBeUndefined();
+    expect(bq.borderStart).toBeUndefined();
   });
 });
 
@@ -609,7 +609,7 @@ describe('Override every default in defaultRendererTheme — exhaustive', () => 
     const { container } = render(
       <Md content="> q" rendererTheme={{ mdBlockquote: { success: true } }} />
     );
-    const card = container.querySelector('.border-l-\\[length\\:var\\(--bw\\)\\]');
+    const card = container.querySelector('.border-s-\\[length\\:var\\(--bw\\)\\]');
     expect(card).toHaveAttribute('data-appearance', 'success');
   });
 
@@ -617,28 +617,28 @@ describe('Override every default in defaultRendererTheme — exhaustive', () => 
     const { container } = render(
       <Md content="> q" rendererTheme={{ mdBlockquote: { inheritAppearance: true } }} />
     );
-    const card = container.querySelector('.border-l-\\[length\\:var\\(--bw\\)\\]');
+    const card = container.querySelector('.border-s-\\[length\\:var\\(--bw\\)\\]');
     expect(card).toBeTruthy();
     expect(card).not.toHaveAttribute('data-appearance', 'secondary');
   });
 
-  // ── mdBlockquote.noBorder + borderL (border) ────────────────────────────────
-  test('mdBlockquote.noBorder/borderL → replace with full border', () => {
+  // ── mdBlockquote.noBorder + borderStart (border) ────────────────────────────────
+  test('mdBlockquote.noBorder/borderStart → replace with full border', () => {
     const { container } = render(
       <Md content="> q" rendererTheme={{ mdBlockquote: { border: true } }} />
     );
     const card = container.querySelector('.vane-card');
     expect(card).toHaveClass('border-[length:var(--bw)]');
-    expect(card).not.toHaveClass('border-l-[length:var(--bw)]');
+    expect(card).not.toHaveClass('border-s-[length:var(--bw)]');
   });
 
-  test('mdBlockquote.borderL → replace with borderR (different side, same group)', () => {
+  test('mdBlockquote.borderStart → replace with borderR (different side, same group)', () => {
     const { container } = render(
       <Md content="> q" rendererTheme={{ mdBlockquote: { borderR: true } }} />
     );
     const card = container.querySelector('.vane-card');
     expect(card).toHaveClass('border-r-[length:var(--bw)]');
-    expect(card).not.toHaveClass('border-l-[length:var(--bw)]');
+    expect(card).not.toHaveClass('border-s-[length:var(--bw)]');
   });
 
   // ── mdCode.secondary (appearance) ───────────────────────────────────────────
