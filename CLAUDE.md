@@ -485,6 +485,17 @@ Tests live in `src/tests/`:
 - `spec.test.tsx` — `renderSpec` direct: null/undefined/string/missing-component/unknown-component/non-map/depth-cap, children-resolution priority, depth-0-gates-shorthand; `sanitizeSpecProps`: the floor in every spelling, the `tag` allow-list, `__proto__` keys, allow-list mode (`knownPropsOnly`) and widening it with `allowedProps` / `allowedTags`, URL props (control characters and whitespace in the scheme, every URL-bearing attribute, `srcSet` / `ping` lists, array values, with and without a policy), `style` and `className` of the wrong type (dropped, a list joined, the document still renders)
 - `sanitize.test.tsx` (jsdom) and `sanitize.server.test.tsx` (node environment, `renderToStaticMarkup` / `renderToString`): every payload in `fencePayloads.ts` (script, iframe `srcDoc`, style, meta refresh, base, form, event handlers, `dangerouslySetInnerHTML`, `__proto__`, each forbidden `tag` in several casings) renders no forbidden element or attribute, at the floor and with `untrustedPreset`, in a client render and in server HTML; `Object.prototype` names as `tag`; trusted fences (`className`, `id`, `style`, a safe `tag`, a custom registry component's own props) render as before; what passes and what is dropped at the untrusted level
 
+**What a new test must cover**, learned from the bugs that reached users:
+
+- Stream it, not only render it: a change to how a node renders is also fed to `MdStream` one character at a time, with a check at every step (no error card, nothing that disappears and comes back) and the final DOM equal to `<Md>`'s (`sameDom` in `stream-fence.test.tsx`). To test a fence mid-key, use a parser that returns the raw YAML value: `parseYamlFrontmatter` turns a half-typed key into `{}`.
+- Every sanitizer rule gets payloads in `fencePayloads.ts`, run at the floor and with `untrustedPreset`, in a client render and in server HTML, in every spelling of the prop name, as a list and with whitespace and case inside the value.
+- Anything that writes ids or anchors is tested with two `<Md>` (and two `MdStream`) on one page.
+- Code, quote bars and anything with a side render under a `dir="rtl"` host on every code path (no highlighter, Prism, Shiki, custom, the `vaneui` fallback): `direction.test.tsx`.
+- No bare text in a box: every message sits in a typography component, which is what breaks a long token (`error-wrap.test.tsx` walks the text nodes). Every tab stop has a role and a name and no renderer adds a landmark (`codeScroll.test.tsx`).
+- A shipped color set inline (a highlighter theme) has its WCAG ratio computed against its background in Jest (`prism.test.tsx`).
+- A new documented fence shape gets an example in the README, which `readme-fences.test.tsx` renders.
+- The "render budget" timing test in `partials.test.tsx` can fail under heavy load; run it alone before treating it as a regression.
+
 Run with `npm test` (includes `type-check` as a prerequisite).
 
 `jest.config.js` sets `testMatch` to `src/tests/**/*.test.[jt]s?(x)` so source files with bare names like `spec.ts` aren't accidentally picked up as tests. It also sets `testEnvironmentOptions.customExportConditions: ['node', 'node-addons']` so jsdom resolves the `yaml` package's Node CJS entry instead of its browser ESM entry (Jest 29 + jsdom can't load the latter).
