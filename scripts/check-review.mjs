@@ -5,7 +5,7 @@
 //
 // Fails unless `.claude/reviews/<version>.md` exists and
 // - says `Verdict: pass`;
-// - names in `Range:` a range that starts at the previous release (`v1.6.1..HEAD`), so the review
+// - names in `Range:` a range from the previous release to the reviewed commit (`v1.6.1..HEAD`), so the review
 //   covered the whole release and not one branch of it. The previous release is the highest stable
 //   version below this one on npm, and its tag, so a stray tag cannot move the start;
 // - names in `Commit:` a commit of this branch after which nothing but release files changed: the
@@ -23,11 +23,15 @@
 // its own workflow: only a branch ruleset on `prod` on GitHub stops that.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 
 /** What a release commit may change after the review, besides the version fields. */
 const RELEASE_FILES = [/^CHANGELOG\.md$/, /^README\.md$/, /^\.claude\/reviews\//];
 /** Files whose `version` fields a release commit may change, and nothing else in them. */
 const VERSION_FILES = ['package.json', 'package-lock.json'];
+/** npm is asked from the temporary directory, with the public registry named for the package's
+ *  scope too: a project .npmrc there (a scoped `@vaneui:registry` beats `--registry`) cannot answer. */
+const PUBLIC_REGISTRY = ['--registry=https://registry.npmjs.org/', '--@vaneui:registry=https://registry.npmjs.org/'];
 
 /** @param {string[]} args */
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
@@ -105,7 +109,7 @@ const name = JSON.parse(git('show', 'HEAD:package.json')).name;
 /** @type {string[]} */
 let published = [];
 try {
-  const listed = JSON.parse(execFileSync('npm', ['view', '--registry=https://registry.npmjs.org/', name, 'versions', '--json'], { encoding: 'utf8' }));
+  const listed = JSON.parse(execFileSync('npm', ['view', ...PUBLIC_REGISTRY, name, 'versions', '--json'], { encoding: 'utf8', cwd: tmpdir() }));
   published = Array.isArray(listed) ? listed : [listed];
 } catch (error) {
   fail(`Could not read the published versions of ${name} from npm: ${String(/** @type {Error} */ (error).message).split('\n')[0]}`);
@@ -124,6 +128,10 @@ try {
 }
 if (commitOf(range[1]) !== commitOf(previous.tag)) {
   fail(`${file} reviewed ${range[1]}..${range[2]}, but ${version} ships everything since ${previous.tag}. Review ${previous.tag}..HEAD.`);
+}
+// the range ends at the reviewed commit: `HEAD` as the reviewer saw it, or the commit itself
+if (range[2] !== 'HEAD' && commitOf(range[2]) !== commit) {
+  fail(`${file} reviewed ${range[1]}..${range[2]}, which does not end at the reviewed commit ${commit}. Review ${previous.tag}..HEAD.`);
 }
 
 try {
