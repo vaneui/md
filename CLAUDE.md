@@ -518,6 +518,29 @@ Run with `npm test` (includes `type-check` as a prerequisite).
 - **Fix the family.** Before closing a bug, name the mistake (a renderer that sets a default as a JSX prop, a style that only holds outside a table, a wrapper that drops `mdContext`) and look for it in every renderer that shares it; fix or test each one in the same change.
 - Record every change a consumer can notice in `CHANGELOG.md` under `Unreleased` (Security, Changed, Added, Fixed), saying what happened before the change. A release moves that section under its version with the date of the release commit. The changelog ships in the package (`files`). When a release moves or removes an export, add an upgrade note to the README, like "Upgrading from 1.2".
 
+## Three roles: tests, code, review
+
+A change to `src/` is written by three agents (`.claude/agents/`), each in a fresh context with only
+the tools its job needs, because one agent that writes the code, its tests and its checklist shares
+its own blind spots with all three:
+
+1. **`test-writer`** writes the tests first, from the ask, the test list above and
+   `.claude/checklist.md`, and shows that each fails on the current code. It edits test files only
+   (`src/tests`, `*.test.*`).
+2. **`implementer`** makes those tests pass. It cannot edit a test; a test it thinks is wrong goes
+   back to the test writer.
+3. **`reviewer`** reads the diff against `.claude/checklist.md` in a fresh context, runs the checks
+   and returns a verdict. It is read-only. A merge to `main` waits for its `pass`; so does `prod`.
+
+`.claude/hooks/role-guard.mjs` holds each role to its files (a `PreToolUse` hook in each agent's
+frontmatter). The main session hands the work from one role to the next and does not write the code
+or the tests itself. Changes to tests, docs or tooling alone skip the implementer.
+
+**Before prod**, the reviewer reads everything the version ships (`<previous tag>..HEAD`) and its
+verdict is saved word for word as `.claude/reviews/<version>.md`. `npm run check:review` (a step of
+`npm-publish-stable.yml`) refuses to publish without that record, without `Verdict: pass`, or when a
+file other than the release files changed after the commit it names.
+
 ## Nothing private in GitHub content
 
 Nothing private goes into anything pushed to or posted on GitHub, in public and private repos alike: code comments, committed files, commit messages, branch names, PR titles and descriptions, PR / issue / review comments, and releases and release notes.

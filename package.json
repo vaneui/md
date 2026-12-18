@@ -140,6 +140,7 @@
   "scripts": {
     "clean": "rimraf dist",
     "type-check": "tsc --noEmit",
+    "check:review": "node scripts/check-review.mjs",
     "build:js": "npm run type-check && npm run clean && rollup -c --bundleConfigAsCjs",
     "build:css": "postcss src/styles/index.css -o dist/styles/index.css --no-map",
     "build:types": "node scripts/generate-dual-types.mjs",
