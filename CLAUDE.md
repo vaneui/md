@@ -68,7 +68,7 @@ src/
 ├── splitBlocks.ts           # splitBlocks: the source text of each top-level block, from the tokens parseMarkdown uses (`markdownTokens`)
 ├── rendererTheme.ts         # MdRendererTheme, defaultRendererTheme, mergeRendererTheme
 ├── spec.ts                  # ComponentSpec, renderSpec, expandShorthand, collapseShorthand
-├── transform.ts             # MdTransform, visit, composeTransforms, headingAnchors (slug ids: any script, inline code text, repeats numbered -1, -2), rewriteLinks
+├── transform.ts             # MdTransform, visit, composeTransforms, headingAnchors (slug ids: any script, inline code text, repeats numbered -1, -2, a `prefix` per document), rewriteLinks
 ├── registry.ts              # defaultRegistry — safe VaneUI component allowlist (subpath: @vaneui/md/registry)
 ├── charts.tsx               # chartsRegistry + chartFenceProps: @vaneui/charts in vaneui fences, props checked first (subpath: @vaneui/md/charts)
 ├── yaml.ts                  # parseYamlFrontmatter (subpath: @vaneui/md/yaml)
@@ -475,7 +475,7 @@ Tests live in `src/tests/`:
 **Module-level units:**
 - `highlightBackground.test.tsx` (Shiki mocked): the code block card takes `HighlightFn.background` (Prism and Shiki themes, a language without a grammar, Shiki's plain fallback in the theme colors, custom engines with and without one, client `Md`, `MdStream`, fence theme props kept)
 - `prism.test.tsx`, `shiki.test.tsx` (Shiki mocked): the highlight adapters, including that line breaks at the end of the code are dropped and that 80,000 blank lines before the last line are trimmed in well under a second (under `runWithTimeout`)
-- `transform.test.tsx`: the `transform` hook helpers; `headingAnchors` ids (ASCII headings keep the ids of the earlier slug, letters and digits of any script, inline code text, numbered repeats that never collide, ids set in the document, empty slugs, a custom `slug`, link mode, the same ids on every render)
+- `transform.test.tsx`: the `transform` hook helpers; `headingAnchors` ids (ASCII headings keep the ids of the earlier slug, letters and digits of any script, inline code text, numbered repeats that never collide, ids set in the document, empty slugs, a custom `slug`, link mode, the same ids on every render, `prefix` and two documents on one page)
 - `yaml.test.tsx` — `parseYamlFrontmatter` direct: normal/empty/null/string/array/number/malformed inputs
 - `registry.test.tsx` — `defaultRegistry` allowlist: safe components present, callback-required components absent, every entry is a valid component type
 - `charts.test.tsx` — `chartsRegistry` in fences: every chart from YAML (marks and data table), shorthand flags, charts inside layout fences, invalid fences render an error card and keep the document, bad `format` / locale / colour dropped, strict policy with and without `chartFenceProps`, `MdStream` equal to `Md`. Fails on any `console.error`
