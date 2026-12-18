@@ -11,6 +11,8 @@ import { MdError } from "../errors/MdError";
 // is wider, so a highlighter's background runs under the whole line when it scrolls. The box is
 // left to right in every document (`dir="ltr"`): code keeps its order in a right-to-left page,
 // where `foo(1, 2);` would otherwise show as `;foo(1, 2)`, while the card keeps the page direction.
+// The box is a group named after the code it holds ("Code, js"), so the tab stop it adds has a
+// name; a group is not a landmark, so code blocks do not fill the page's landmark list.
 const scroller: React.CSSProperties = {
   display: "grid",
   gridTemplateColumns: "minmax(max-content, 1fr)",
@@ -34,7 +36,7 @@ const renderCodeBlock = (
   highlight?: HighlightFn,
 ) => (
   <Card {...fenceProps} {...rest} style={withBackground(rest.style, highlight?.background)}>
-    <div style={scroller} tabIndex={0} dir="ltr">
+    <div style={scroller} tabIndex={0} dir="ltr" role="group" aria-label={language ? `Code, ${language}` : "Code"}>
       {highlight ? (
         highlight(content, language)
       ) : (

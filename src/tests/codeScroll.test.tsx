@@ -59,4 +59,41 @@ describe('code block scrolling', () => {
     expect(scroller.style.display).toBe('grid');
     expect(scroller.style.gridTemplateColumns).toBe('minmax(max-content, 1fr)');
   });
+
+  // The box is a tab stop, so it needs a name for the screen reader to say where the focus is.
+  test.each(cases)('%s: the box is a group named after its code', (_name, props) => {
+    const { container } = render(<Md {...props} />);
+    const scroller = container.querySelector('.vane-card [tabindex="0"]') as HTMLElement;
+    const language = /^```(\S+)/.exec(props.content)?.[1];
+    expect(scroller).toHaveAttribute('role', 'group');
+    expect(scroller).toHaveAttribute('aria-label', `Code, ${language}`);
+  });
+
+  test('a fence without a language is a group named "Code"', () => {
+    const { container } = render(<Md content={['```', line, '```'].join('\n')} />);
+    const scroller = container.querySelector('.vane-card [tabindex="0"]') as HTMLElement;
+    expect(scroller).toHaveAttribute('role', 'group');
+    expect(scroller).toHaveAttribute('aria-label', 'Code');
+  });
+});
+
+describe('scroll boxes on a page with several tables and code blocks', () => {
+  const table = '| Name | Value |\n| --- | --- |\n| a | 1 |';
+  const page = [table, fence('js'), table, fence('ts'), table].join('\n\n');
+
+  test.each<[string, React.ComponentProps<typeof Md>]>([
+    ['no highlighter', { content: page }],
+    ['prismHighlighter', { content: page, highlight: prismHighlighter() }],
+    ['shikiHighlighter', { content: page, highlight: shiki }],
+  ])('%s: no landmark, and every tab stop is a named group', (_name, props) => {
+    const { container } = render(<Md {...props} />);
+    // A landmark per table filled the landmark list with entries of the same name.
+    expect(container.querySelectorAll('[role="region"], section, aside, nav, main, form')).toHaveLength(0);
+    const stops = Array.from(container.querySelectorAll('[tabindex="0"]'));
+    expect(stops).toHaveLength(5);
+    for (const stop of stops) {
+      expect(stop).toHaveAttribute('role', 'group');
+      expect(stop.getAttribute('aria-label')).toMatch(/^(Table|Code, js|Code, ts)$/);
+    }
+  });
 });

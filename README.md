@@ -437,7 +437,7 @@ const highlight = Object.assign((code: string) => <MyCode code={code} />, { back
 
 `prism-react-renderer` bundles a fixed set of languages, and `bash` is not one of them: a `bash` fence renders in the theme's plain color. To add a grammar, load it from `prismjs` onto the `Prism` instance `prism-react-renderer` exports, as its documentation shows. Set `globalThis.Prism` to that instance in one module, then import `prismjs/components/prism-bash` after it.
 
-Whatever renders the code, the code block puts it in one focusable box that scrolls sideways, so a line wider than the block (on a phone, say) scrolls there instead of widening the page, and a keyboard user can scroll it. The code is laid out at least as wide as that box, so a background the highlighter sets runs under the whole line. A custom engine does not need to make its own output scroll or take focus.
+Whatever renders the code, the code block puts it in one focusable box that scrolls sideways, so a line wider than the block (on a phone, say) scrolls there instead of widening the page, and a keyboard user can scroll it. The box is a group named after the language ("Code, js", or "Code" without one), so the screen reader says where the focus is; Markdown tables scroll in a group named "Table" the same way. The code is laid out at least as wide as that box, so a background the highlighter sets runs under the whole line. A custom engine does not need to make its own output scroll or take focus.
 
 ## Presets and createMd()
 
