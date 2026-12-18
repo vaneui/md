@@ -415,6 +415,8 @@ import { prismHighlighter } from "@vaneui/md/prism";
 <Md content={md} highlight={prismHighlighter()} />
 ```
 
+Its default theme is a light GitHub-style theme whose token colors read at 4.5:1 or more on its background (WCAG AA). `prismHighlighter({ theme })` takes any prism-react-renderer theme instead; check the contrast of the one you pick.
+
 Shiki uses a synchronous core, so you import the languages and themes you need and pass them in:
 
 ```tsx
