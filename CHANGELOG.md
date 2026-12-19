@@ -8,6 +8,10 @@ the release commit.
 
 ## Unreleased
 
+## 1.7.0
+
+`2026-12-19`
+
 ### Security
 
 - A `vaneui` fence can no longer give a link `rel="opener"`. The fence props passed `rel` through
