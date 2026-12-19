@@ -1,7 +1,7 @@
 import React from "react";
 import { ComponentKeys } from "@vaneui/ui";
 import type { SanitizePolicy } from "./sanitize";
-import { fenceCheckOf } from "./fenceCheck";
+import { MAX_SPEC_DEPTH, registeredComponent } from "./specComponent";
 
 export interface ComponentSpec {
   component: string;
@@ -17,8 +17,6 @@ export interface ComponentSpec {
 }
 
 export type ComponentRegistry = Record<string, React.ComponentType<any>>;
-
-const MAX_DEPTH = 16;
 
 const SHORTHAND_HEAD = /^[A-Z]/;
 
@@ -316,20 +314,6 @@ export function expandShorthand(node: unknown): unknown {
   return Object.fromEntries(entries.map(([k, v]) => [k, expandShorthand(v)]));
 }
 
-/**
- * The component a registry holds under `name`, or `undefined`. Only the
- * registry's own entries count: a name from a fence can be `constructor`,
- * `toString` or `__proto__`, which every plain object inherits, and those are
- * not components.
- */
-function registeredComponent(registry: ComponentRegistry, name: string): React.ElementType | undefined {
-  if (!Object.prototype.hasOwnProperty.call(registry, name)) return undefined;
-  const value: unknown = registry[name];
-  const renderable =
-    typeof value === "function" || (typeof value === "object" && value !== null) || (typeof value === "string" && value !== "");
-  return renderable ? (value as React.ElementType) : undefined;
-}
-
 export interface RenderSpecOptions {
   /** React key for this node (usually the positional index from the parent). */
   key?: React.Key;
@@ -346,7 +330,7 @@ export function renderSpec(
 ): React.ReactNode {
   const { key, sanitize } = options;
   const depth = options.depth ?? 0;
-  if (depth > MAX_DEPTH) return null;
+  if (depth > MAX_SPEC_DEPTH) return null;
   if (depth === 0) spec = expandShorthand(spec);
   if (spec == null) return null;
   if (typeof spec === "string") return spec;
@@ -381,39 +365,6 @@ export function renderSpec(
   // rendered component still receives it unless the policy drops it.
   const reactKey = obj.id != null ? String(obj.id) : key;
   return React.createElement(Component, { ...safeProps, key: reactKey }, resolvedChildren);
-}
-
-/**
- * The first error card a spec would render: the message a registry component's fence check
- * (`FENCE_CHECK`) returns for the props the fence passes it, or `undefined` when every component
- * renders. Walks the spec the way `renderSpec` does (shorthand, depth cap, `allowComponents`,
- * sanitized props). Internal: `MdStream` holds a streaming fence while this finds an error.
- */
-export function specError(
-  spec: unknown,
-  registry: ComponentRegistry,
-  sanitize?: SanitizePolicy,
-  depth = 0,
-): string | undefined {
-  if (depth > MAX_DEPTH) return undefined;
-  if (depth === 0) spec = expandShorthand(spec);
-  if (spec == null || typeof spec !== "object" || Array.isArray(spec)) return undefined;
-  const obj = spec as ComponentSpec;
-  if (typeof obj.component !== "string") return undefined;
-  if (sanitize?.allowComponents && !sanitize.allowComponents.includes(obj.component)) return undefined;
-  const Component = registeredComponent(registry, obj.component);
-  if (!Component) return undefined;
-  const { component: _ignored, text: _text, children, ...props } = obj;
-  void _ignored;
-  void _text;
-  const error = fenceCheckOf(Component)?.(sanitizeSpecProps(props, sanitize));
-  if (error !== undefined) return error;
-  if (!Array.isArray(children)) return undefined;
-  for (const child of children) {
-    const childError = specError(child, registry, sanitize, depth + 1);
-    if (childError !== undefined) return childError;
-  }
-  return undefined;
 }
 
 /**

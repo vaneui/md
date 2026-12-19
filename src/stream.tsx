@@ -4,7 +4,7 @@ import { finishMd, isPlainData, prepareMd, renderTree, type PreparedMd } from ".
 import { withProviders } from "./components/md-client";
 import { RendererThemeContext } from "./context";
 import type { MdRenderContext } from "./renderContext";
-import { specError } from "./spec";
+import { specError } from "./specError";
 import { splitBlocks } from "./splitBlocks";
 import type { MdProps } from "./types";
 
@@ -89,6 +89,10 @@ function renderBlocks(
 const FENCE_MARKER = /(`{3,}|~{3,})/;
 const CLOSING_FENCE = /^(`{3,}|~{3,})[ \t]*$/;
 const BLANK = /^[ \t]*$/;
+/** Quote markers and indentation before a line of a fence in a quote or a list item. */
+const CONTAINER_PREFIX = /^[ \t>]*/;
+/** The YAML list markers at the start of a line (`- `, `- - `), or a dash that ends it. */
+const LIST_MARKERS = /^(?:-(?:[ \t]+|$))+/;
 
 /**
  * The last fence of the document when the source ends inside it: no closing line yet, and nothing
@@ -111,6 +115,22 @@ function openFence(ast: Node, source: string): Node | undefined {
     if (opening && closing && closing[0] === opening[0] && closing.length >= opening.length) return undefined;
   }
   return last;
+}
+
+/**
+ * Whether the last line of the source may still become a key: after its quote markers,
+ * indentation and YAML list markers it has words but no colon yet. A model writes a key a few
+ * characters at a time (`- T`, `- Tex`, `- Text succ`, then `- Text success:`, a component; `hr`
+ * under `Button:`, then `href:`, a prop), and until the colon arrives YAML reads the words as a
+ * string, which a component draws as text inside its parent. A key is written on one line, so
+ * once a line break follows the words they are content (a string in a list, a value on a line of
+ * its own) and render. Reads the last line alone, with patterns linear in its length.
+ */
+function writingKey(source: string): boolean {
+  let lineStart = source.length;
+  while (lineStart > 0 && source[lineStart - 1] !== "\n" && source[lineStart - 1] !== "\r") lineStart--;
+  const words = source.slice(lineStart).replace(CONTAINER_PREFIX, "").replace(LIST_MARKERS, "").trim();
+  return words !== "" && !words.includes(":");
 }
 
 /** The child indexes from the root to the last tag of a `vaneui` fence with this content, in document order. */
@@ -170,8 +190,10 @@ interface HeldFence {
  * each of those was an error card with the raw YAML, so the answer jumped, and the card replaced
  * the components the fence had drawn, which unmounted them: an AccordionItem the reader had
  * opened closed and lost its focus. Until the closing line arrives, the fence keeps the last
- * content that rendered without an error, or renders nothing yet. A closed fence renders as in
- * `<Md>`, errors included.
+ * content that rendered without an error, or renders nothing yet. It also keeps it while the last
+ * line has words and no colon (`writingKey`): a key still being written showed as text inside its
+ * parent and went away when its colon arrived. A closed fence renders as in `<Md>`, errors
+ * included.
  */
 function holdOpenFence(prepared: PreparedMd, mdContext: MdRenderContext, held: React.MutableRefObject<HeldFence | undefined>): RenderableTreeNodes {
   const open = mdContext.parseFrontmatter ? openFence(prepared.ast, prepared.source) : undefined;
@@ -180,13 +202,17 @@ function holdOpenFence(prepared: PreparedMd, mdContext: MdRenderContext, held: R
     return prepared.tree;
   }
   const start = open.lines[0];
+  const end = open.lines[open.lines.length - 1];
   if (held.current?.start !== start) held.current = { start };
   const path = fencePath(prepared.tree, open.attributes.content);
   if (!path) return prepared.tree;
   let tag: RenderableTreeNodes = prepared.tree;
   for (const index of path) tag = Array.isArray(tag) ? tag[index] : (tag as Tag).children[index];
   const content = Markdoc.Tag.isTag(tag) ? tag.attributes.content : undefined;
-  if (typeof content === "string" && fenceRenders(content, mdContext)) {
+  // `openFence` found only blank lines after the fence, so a last line that is not blank is the
+  // fence's own last line: one after the opening line when `end - 1 > start`.
+  const keyInProgress = end - 1 > start && writingKey(prepared.source);
+  if (!keyInProgress && typeof content === "string" && fenceRenders(content, mdContext)) {
     held.current.tag = tag as RenderableTreeNode;
     return prepared.tree;
   }

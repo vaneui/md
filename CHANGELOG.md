@@ -49,11 +49,14 @@ the release commit.
   direction, so `foo(1, 2);` showed as `;foo(1, 2)` in an Arabic or Hebrew page. Inline code and
   the box that scrolls a code block are now `dir="ltr"`, whatever renders the code; the code
   block card keeps the page direction.
-- `MdStream` no longer flashes error cards while a `vaneui` fence streams in. Each update rendered
-  the open fence as it stood, so a half-written key or a chart without its data yet showed a parse
-  error or a "needs `data`" card that went away a few characters later, and a component that was
-  already on screen (an open AccordionItem) was replaced. The open fence now keeps its last
-  content that renders (nothing before that) until it renders again or closes; a closed fence and
+- `MdStream` no longer flashes error cards or half-written keys while a `vaneui` fence streams
+  in. Each update rendered the open fence as it stood, so a half-written key or a chart without
+  its data yet showed a parse error or a "needs `data`" card that went away a few characters
+  later, a child's key still being typed (`- Text succ`) showed as text inside its parent until
+  its colon arrived, and a component that was already on screen (an open AccordionItem) was
+  replaced. The open fence now keeps its last content that renders (nothing before that) until it
+  renders again or closes, and keeps it while its last line has words but no colon yet, since
+  those may still become a key; a string in a list shows once its line ends. A closed fence and
   `<Md>` show errors as before. A stream that stops inside a fence keeps that last content.
 - A long URL or token in an error card wraps inside the card. The message was bare text in the
   Card, where a token cannot break, so a broken fence that quoted a long URL made a 320px page

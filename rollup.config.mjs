@@ -6,9 +6,14 @@ import peerDepsExternal from 'rollup-plugin-peer-deps-external';
 /**
  * rollup-plugin-typescript2 writes a declaration file for every module under
  * src. Internal modules and the tests are not part of the public types, so
- * theirs are left out of dist (no public declaration imports them).
+ * theirs are left out of dist: no public declaration imports them, and a file
+ * that declares `specError` or the fence check would only widen what the
+ * package seems to offer (`src/tests/public-api.test.ts` checks that every
+ * declaration file in dist is reached from an entry). An internal module
+ * added later goes in this list.
  */
-const privateDeclarations = /^(?:include-paths|include-blocks|trimNewlines|setupTests)\.d\.ts$|^tests\//;
+const privateDeclarations =
+  /^(?:include-paths|include-blocks|trimNewlines|setupTests|fenceCheck|specComponent|specError|tags|tokenizer)\.d\.ts$|^tests\//;
 
 const dropPrivateDeclarations = () => ({
   name: 'drop-private-declarations',
@@ -131,8 +136,10 @@ export default [
   },
   {
     // Pure spec transforms (renderSpec / expandShorthand / collapseShorthand /
-    // sanitizeSpecProps). No createContext, so this subpath is safe to import
-    // from a React Server Component / server-only module.
+    // sanitizeSpecProps). `specError`, which only MdStream uses, lives in
+    // src/specError.ts, which this entry does not export. No createContext,
+    // so this subpath is safe to import from a React Server Component /
+    // server-only module.
     input: 'src/spec.ts',
     external,
     output: [

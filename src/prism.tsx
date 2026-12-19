@@ -14,8 +14,8 @@ export interface PrismHighlighterOptions {
 
 /**
  * prism-react-renderer's GitHub light theme with the colors that failed WCAG 1.4.3 darkened to
- * 4.7:1 or more on its background (#f6f8fa), in the same hues: its comments, numbers and keywords
- * were 2.6 to 2.7:1, its strings and functions 4.3:1. A namespace prefix (`xmlns:`, `svg:`) is no
+ * 4.7:1 or more on its background (#f6f8fa), in the same hues: its comments, numbers, at-rules and
+ * attribute names were 2.6 to 2.7:1, its strings and functions 4.3:1. A namespace prefix (`xmlns:`, `svg:`) is no
  * longer drawn at 0.7 opacity, which took a colored token below 3.5:1.
  */
 const githubAA: PrismTheme = {
