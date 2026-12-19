@@ -32,10 +32,10 @@ the release commit.
 ### Changed
 
 - The default theme of `prismHighlighter()` reads at 4.5:1 or more for every token. It was the
-  stock GitHub light theme, whose comments, numbers and keywords were 2.6 to 2.7:1 on its
-  background and its strings and functions 4.3:1, with namespace prefixes drawn at 0.7 opacity.
-  The new default keeps the same hues, darkened to 4.75:1 or more, and draws every token at full
-  opacity. `prismHighlighter({ theme })` still takes any theme.
+  stock GitHub light theme, whose comments, numbers, at-rules and attribute names were 2.6 to
+  2.7:1 on its background and its strings and functions 4.3:1, with namespace prefixes drawn at
+  0.7 opacity. The new default keeps the same hues, darkened to 4.75:1 or more, and draws every
+  token at full opacity. `prismHighlighter({ theme })` still takes any theme.
 - The quote bar of `mdBlockquote` in `defaultRendererTheme` is `borderStart` instead of
   `borderL`, so it sits on the right in a right-to-left document, where it stayed on the left. A
   `rendererTheme` that sets `borderL` keeps the left bar.
