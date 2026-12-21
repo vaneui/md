@@ -355,3 +355,29 @@ export const TAG_SHAPE_PAYLOADS: ReadonlyArray<{ name: string; yaml: string }> =
 
 /** Plain data with no tag shape: what a document renders in place of each payload. */
 export const PLAIN_DATA_YAML = '{plain: data}';
+
+/**
+ * `vaneui` fences whose YAML uses an explicit tag that `parseYamlFrontmatter` turns into a class
+ * instance: `!!timestamp` a Date, `!!set` a Set, `!!omap` a Map, `!!binary` a Buffer. A fence prop
+ * holding one was copied as a map of its own keys, so a Date `title` was written as
+ * `title="[object Object]"` at the floor, and a Buffer as a component's value was read as a map of
+ * props named `0`, `1`, ..., which React logged as invalid attribute names. Each renders with no
+ * error, no `[object ...]` text and no forbidden element, at the floor and with `untrustedPreset`.
+ */
+export const CLASS_INSTANCE_FENCE_PAYLOADS: ReadonlyArray<{ name: string; yaml: string }> = [
+  { name: 'a Date as the value of a Text', yaml: 'Text: !!timestamp 2001-12-14' },
+  { name: 'a Date as the text of a Text', yaml: 'Text:\n  text: !!timestamp 2001-12-14' },
+  { name: 'a Date as a title', yaml: 'Text:\n  title: !!timestamp 2001-12-14\n  text: hi' },
+  { name: 'a Date as an aria-label', yaml: 'Text:\n  aria-label: !!timestamp 2001-12-14\n  text: hi' },
+  { name: 'a Date as a data attribute', yaml: 'Text:\n  data-published: !!timestamp 2001-12-14\n  text: hi' },
+  { name: 'a Date as the href of a Link', yaml: 'Link:\n  href: !!timestamp 2001-12-14\n  text: Docs' },
+  { name: 'a Date as an id', yaml: 'Text:\n  id: !!timestamp 2001-12-14\n  text: hi' },
+  { name: 'a Set holding a map as children', yaml: 'Text:\n  children: !!set {? {b: 1}}' },
+  { name: 'a Set of text as the value of a Badge', yaml: 'Badge: !!set {? a}' },
+  { name: 'a Map holding a map in a Card', yaml: 'Card:\n  - Text: !!omap [{k: {c: 1}}]' },
+  { name: 'a Map as a title', yaml: 'Text:\n  title: !!omap [{k: v}]\n  text: hi' },
+  { name: 'a Buffer as the value of a Text', yaml: 'Text: !!binary aGVsbG8=' },
+  { name: 'a Buffer as a title', yaml: 'Text:\n  title: !!binary aGVsbG8=\n  text: hi' },
+  { name: 'a Set holding a tag shape as children', yaml: 'Text:\n  children: !!set {? {$$mdtype: Tag, name: script, children: [x]}}' },
+  { name: 'a Date in a list of children', yaml: 'Card:\n  - !!timestamp 2001-12-14\n  - Text: after' },
+];

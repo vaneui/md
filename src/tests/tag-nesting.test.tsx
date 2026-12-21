@@ -1,14 +1,17 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import React from 'react';
-import { render } from '@testing-library/react';
+import { act, render } from '@testing-library/react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import Markdoc, { type Node } from '@markdoc/markdoc';
 import OldMarkdoc from 'markdoc-0.5.10';
 import { Md } from '../components/md';
 import { MdStream } from '../stream';
+import { untrustedPreset } from '../preset';
 import { parseMarkdown } from '../tags';
 import { guardInlineNesting, type Token } from '../tokenizer';
 import { runWithTimeout } from './runWithTimeout';
+import { sameDom } from './variableSites';
 
 // More than 100 unclosed inline tags in one paragraph used to loop forever in
 // the Markdown tokenizer. Every call that could loop runs under a watchdog, so
@@ -259,5 +262,202 @@ describe('the tokenizer guard on a Markdoc release that still has the endless lo
       expect(guardInlineNesting(shape)).toBe(shape);
       expect(JSON.stringify(shape)).toBe(before);
     }
+  });
+});
+
+// Values nested deep in tag syntax. Markdoc's tag parser and its `resolve` walk a list, a map or a
+// function call by recursion, so plain Markdown nesting one thousands of levels deep overflowed the
+// stack: the tag parser at about 5,000 levels (in `parseMarkdown`, before any transform), `resolve`
+// during `Markdoc.transform` from about 1,500 (a list as an annotation or a partial's `variables`, a
+// map as a function argument or an annotation, nested function calls), and the whole document threw
+// "Maximum call stack size exceeded", with `untrustedPreset` too. A tag nested too deep renders a tag
+// syntax error in its place, as unreadable tag syntax does (`MdErrorInline` where the tag is inline,
+// `MdError` on its own line), whose text says it is nested too deep, and the rest of the document
+// renders. Nesting of 50 levels works as before. Where the limit sits between them is not pinned.
+
+describe('values nested deep in tag syntax', () => {
+  let errorSpy: jest.SpyInstance;
+  beforeEach(() => {
+    errorSpy = jest.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+      throw new Error(`console.error: ${args.map(String).join(' ')}`);
+    });
+  });
+  afterEach(() => errorSpy.mockRestore());
+
+  const deepList = (depth: number) => `${'['.repeat(depth)}1${']'.repeat(depth)}`;
+  const deepMap = (depth: number) => `${'{a: '.repeat(depth)}1${'}'.repeat(depth)}`;
+  const deepCalls = (depth: number) => `${'not('.repeat(depth)}true${')'.repeat(depth)}`;
+
+  /** Error components that name themselves, so a test finds the error a tag renders wherever it is. */
+  const BlockError = ({ children }: { children?: React.ReactNode }) => <div data-testid="block-error">{children}</div>;
+  const InlineError = ({ children }: { children?: React.ReactNode }) => <span data-testid="inline-error">{children}</span>;
+
+  /** What every document here can use: the error components, a partial, and an app's own tag. */
+  const config = {
+    components: { MdError: BlockError, MdErrorInline: InlineError },
+    partials: { p: 'Partial {% $a %} body.' },
+    tags: { note: { render: 'aside', attributes: { title: { type: Array } } } },
+  };
+
+  /** The words an error about nesting says. */
+  const NESTING = /nest|depth|deep/i;
+
+  /** Where the over-deep tag is: inline in the element `within` matches, or on its own line. */
+  type Place = { inline: string } | 'block';
+
+  const CASES: Array<[name: string, markdown: string, place: Place]> = [
+    ['a heading annotation holding a list nested 2,000 deep', `## Heading {% id=${deepList(2000)} %}`, { inline: 'h2' }],
+    ['a heading annotation holding a map nested 3,000 deep', `## Heading {% id=${deepMap(3000)} %}`, { inline: 'h2' }],
+    ['a paragraph annotation holding a map nested 3,000 deep', `Paragraph text {% title=${deepMap(3000)} %}`, { inline: 'p:not(:last-child)' }],
+    ['a function argument holding a map nested 3,000 deep', `Text {% default(${deepMap(3000)}, "x") %} more`, { inline: 'p:not(:last-child)' }],
+    ["a partial's variables holding a list nested 1,000 deep", `{% partial file="p" variables={a: ${deepList(1000)}} /%}`, 'block'],
+    ["a partial's variables holding a list nested 2,000 deep", `{% partial file="p" variables={a: ${deepList(2000)}} /%}`, 'block'],
+    ['function calls nested 4,000 deep in a condition', `{% if equals(${deepCalls(4000)}, true) %}\nInside.\n{% /if %}`, 'block'],
+    ['function calls nested 4,000 deep, inline', `Text {% ${deepCalls(4000)} %} more`, { inline: 'p:not(:last-child)' }],
+    ["an attribute of an app's own tag holding a list nested 2,000 deep", `{% note title=${deepList(2000)} %}\nBody.\n{% /note %}`, 'block'],
+    ['a list nested 10,000 deep, which the tag parser overflowed on', `Text {% default(${deepList(10000)}, "x") %} more`, { inline: 'p:not(:last-child)' }],
+    ['a heading annotation holding a list nested 100,000 deep', `## Heading {% id=${deepList(100000)} %}`, { inline: 'h2' }],
+  ];
+
+  /** The document: the case, then a paragraph that must still render. */
+  const documentOf = (markdown: string) => `${markdown}\n\nAfter.`;
+
+  /** Renders `element` under the watchdog in under two seconds, and checks the error and the paragraph after it. */
+  const expectNestingError = (element: React.ReactElement, place: Place, message: RegExp = NESTING) => {
+    const { result, ms } = timed(() => render(element));
+    expect(ms).toBeLessThan(2000);
+    const { container } = result;
+    expect([...container.querySelectorAll('p')].map((p) => p.textContent)).toContain('After.');
+    const errors = [...container.querySelectorAll('[data-testid="block-error"], [data-testid="inline-error"]')];
+    expect(errors.length).toBeGreaterThan(0);
+    if (place === 'block') {
+      const error = container.querySelector('[data-testid="block-error"]');
+      expect(error).not.toBeNull();
+      expect(error?.closest('p, h1, h2, li, td, th, a')).toBeNull();
+      expect(error?.textContent).toMatch(message);
+    } else {
+      const error = container.querySelector(`${place.inline} [data-testid="inline-error"]`);
+      expect(error).not.toBeNull();
+      expect(error?.textContent).toMatch(message);
+      expect(container.querySelector('p [data-testid="block-error"], h2 [data-testid="block-error"]')).toBeNull();
+    }
+    result.unmount();
+  };
+
+  test.each([
+    ['inline', `Text {% foo bar= %} more`, { inline: 'p:not(:last-child)' }],
+    ['on its own line', `{% foo bar= %}`, 'block'],
+  ] as Array<[string, string, Place]>)('the harness finds unreadable tag syntax %s (control, passes before the change)', (_name, markdown, place) => {
+    expectNestingError(<Md content={documentOf(markdown)} config={config} />, place, /Tag syntax error/);
+    expectNestingError(<Md content={documentOf(markdown)} config={config} presets={[untrustedPreset]} />, place, /Tag syntax error/);
+  });
+
+  describe.each(CASES)('%s', (_name, markdown, place) => {
+    test('<Md> returns quickly, renders an error about the nesting in place of the tag, and the paragraph after it', () => {
+      expectNestingError(<Md content={documentOf(markdown)} config={config} />, place);
+    });
+
+    test('the same with untrustedPreset', () => {
+      expectNestingError(<Md content={documentOf(markdown)} config={config} presets={[untrustedPreset]} />, place);
+    });
+
+    test('MdStream renders the same', () => {
+      expectNestingError(<MdStream content={documentOf(markdown)} config={config} />, place);
+    });
+
+    test('in a Markdown-string partial, the partial and the document after it render', () => {
+      const content = 'Intro.\n\n{% partial file="deep" /%}\n\nAfter.';
+      const partials = { ...config.partials, deep: `${markdown}\n\nPartial after.` };
+      const { result, ms } = timed(() => render(<Md content={content} config={{ ...config, partials }} />));
+      expect(ms).toBeLessThan(2000);
+      const text = [...result.container.querySelectorAll('p')].map((p) => p.textContent);
+      expect(text).toEqual(expect.arrayContaining(['Intro.', 'Partial after.', 'After.']));
+      const error = result.container.querySelector('[data-testid="block-error"], [data-testid="inline-error"]');
+      expect(error?.textContent).toMatch(NESTING);
+    });
+
+    test('server markup returns and holds the error and the paragraph after it (default error components, untrustedPreset)', () => {
+      const { result: html, ms } = timed(() => renderToStaticMarkup(<Md content={documentOf(markdown)} presets={[untrustedPreset]} />));
+      expect(ms).toBeLessThan(2000);
+      expect(html).toMatch(/<p[^>]*>After\.<\/p>/);
+      expect(html.replace(/<[^>]*>/g, '')).toMatch(NESTING);
+    });
+  });
+
+  test.each([
+    ['a heading annotation holding a list nested 2,000 deep', `## Heading {% id=${deepList(2000)} %}`],
+    ['function calls nested 4,000 deep in a condition', `{% if equals(${deepCalls(4000)}, true) %}\nInside.\n{% /if %}`],
+  ])('%s, fed to MdStream in pieces of 97 characters: every step returns quickly with the paragraph before it, and it ends equal to <Md>', (_name, markdown) => {
+    const content = `Before.\n\n${documentOf(markdown)}`;
+    const { container, rerender } = render(<MdStream content="" config={config} />);
+    for (let end = 97; end < content.length + 97; end += 97) {
+      const { ms } = timed(() => act(() => rerender(<MdStream content={content.slice(0, end)} config={config} />)));
+      expect([end, ms < 2000]).toEqual([end, true]);
+      expect([end, container.querySelector('p')?.textContent]).toEqual([end, 'Before.']);
+    }
+    const reference = timed(() => render(<Md content={content} config={config} />)).result;
+    expect(sameDom(container, reference.container)).toBe(true);
+    expect(container.querySelector('[data-testid="block-error"], [data-testid="inline-error"]')?.textContent).toMatch(NESTING);
+  });
+
+  test('an unclosed list 100,000 deep returns quickly and renders an error in place of the tag', () => {
+    expectNestingError(
+      <Md content={documentOf(`Text {% default(${'['.repeat(100000)}) %} more`)} config={config} />,
+      { inline: 'p:not(:last-child)' },
+      /Tag syntax error|nest|depth|deep/i,
+    );
+  });
+
+  describe('nesting 50 levels deep works as before (passes before the change)', () => {
+    test('a heading annotation holding a list nested 50 deep: the id is dropped like any list id, with no error', () => {
+      for (const element of [
+        <Md key="md" content={documentOf(`## Heading {% id=${deepList(50)} %}`)} config={config} />,
+        <MdStream key="stream" content={documentOf(`## Heading {% id=${deepList(50)} %}`)} config={config} />,
+      ]) {
+        const { result } = timed(() => render(element));
+        const heading = result.container.querySelector('h2');
+        expect(heading).toHaveTextContent('Heading');
+        expect(heading?.hasAttribute('id')).toBe(false);
+        expect(result.container.querySelector('[data-testid]')).toBeNull();
+        result.unmount();
+      }
+    });
+
+    test('function calls nested 50 deep resolve: not() 50 times over true is true, 51 times false', () => {
+      for (const [depth, shown] of [
+        [50, true],
+        [51, false],
+      ] as const) {
+        const { result } = timed(() => render(<Md content={documentOf(`{% if equals(${deepCalls(depth)}, true) %}\nInside.\n{% /if %}`)} config={config} />));
+        expect(result.container.textContent?.includes('Inside.')).toBe(shown);
+        expect(result.container.textContent).toContain('After.');
+        expect(result.container.querySelector('[data-testid]')).toBeNull();
+        result.unmount();
+      }
+    });
+
+    test("a map nested 50 deep as a function argument, and a list nested 50 deep as a partial's variables: no error", () => {
+      const content = documentOf(`Text {% default(${deepMap(50)}, "x") %} more\n\n{% partial file="p" variables={a: ${deepList(50)}} /%}`);
+      for (const element of [<Md key="md" content={content} config={config} />, <MdStream key="stream" content={content} config={config} />]) {
+        const { result } = timed(() => render(element));
+        const text = result.container.textContent ?? '';
+        expect(text).toContain('Text');
+        expect(text).toContain('more');
+        expect(text).toContain('Partial');
+        expect(text).toContain('body.');
+        expect(result.container.querySelector('[data-testid]')).toBeNull();
+        result.unmount();
+      }
+    });
+
+    test('a document with values nested 50 deep parses exactly as Markdoc.parse reads it', () => {
+      const doc = [
+        `## Heading {% id=${deepList(50)} %}`,
+        `Text {% default(${deepMap(50)}, "x") %} more`,
+        `{% if equals(${deepCalls(50)}, true) %}\nInside.\n{% /if %}`,
+        `{% partial file="p" variables={a: ${deepList(50)}} /%}`,
+      ].join('\n\n');
+      expect(JSON.stringify(parseMarkdown(doc))).toBe(JSON.stringify(Markdoc.parse(doc)));
+    });
   });
 });

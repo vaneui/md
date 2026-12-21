@@ -1,5 +1,4 @@
 import React from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
 import { act, render } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import Markdoc from '@markdoc/markdoc';
@@ -11,8 +10,9 @@ import { untrustedPreset, type MdPreset } from '../preset';
 import { strictSanitizePolicy } from '../sanitize';
 import { parseYamlFrontmatter } from '../yaml';
 import type { MdProps } from '../types';
-import { FORBIDDEN_ATTRIBUTES, FORBIDDEN_ELEMENTS, PLAIN_DATA_YAML, TAG_SHAPE_PAYLOADS } from './fencePayloads';
+import { PLAIN_DATA_YAML, TAG_SHAPE_PAYLOADS } from './fencePayloads';
 import { runWithTimeout } from './runWithTimeout';
+import { FORBIDDEN_SELECTOR, PARTIALS, clientHtml, failOnConsoleError, sameDom, serverHtml, sitesDocument } from './variableSites';
 
 // Markdoc's React renderer takes any object whose `$$mdtype` is "Tag" for a tag, and the value of
 // a variable reaches it unchanged (see `TAG_SHAPE_PAYLOADS` in fencePayloads.ts). Data that only
@@ -28,73 +28,6 @@ import { runWithTimeout } from './runWithTimeout';
 // Real tags keep rendering: `Markdoc.Tag` instances that the package, a tag's or node's own
 // `transform`, or a `transform` hook builds, also with another copy of Markdoc (an app and the
 // package can load two: the CommonJS and the ES module build, or two versions).
-
-/** Fails the test on a `console.error`, which is how React reports an element or a value it cannot render. */
-const failOnConsoleError = (): void => {
-  let spy: jest.SpyInstance;
-  beforeEach(() => {
-    spy = jest.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
-      throw new Error(`console.error: ${args.map(String).join(' ')}`);
-    });
-  });
-  afterEach(() => spy.mockRestore());
-};
-
-/** Ids from `useId` differ between two roots. */
-const normalize = (html: string): string => html.replace(/«r[0-9a-z]+»/g, '«id»').replace(/_r_[0-9a-z]+_/g, '_id_');
-
-const FORBIDDEN_SELECTOR = FORBIDDEN_ELEMENTS.join(',');
-
-/**
- * Whether two rendered documents are the same DOM: the same elements, text and attribute values,
- * ids from `useId` aside, in any attribute order (an element MdStream keeps from an earlier step
- * gets an attribute added later at the end of its list).
- */
-const sameDom = (received: HTMLElement, expected: HTMLElement): boolean => {
-  const normalized = (root: HTMLElement) => {
-    const copy = root.cloneNode(true) as HTMLElement;
-    for (const element of [copy, ...copy.querySelectorAll('*')]) {
-      for (const attribute of [...element.attributes]) element.setAttribute(attribute.name, normalize(attribute.value));
-    }
-    return copy;
-  };
-  return normalized(received).isEqualNode(normalized(expected));
-};
-
-/** What must never appear in a rendered tree: a forbidden element, a forbidden attribute, junk text. */
-const expectInert = (root: Element): void => {
-  expect([...root.querySelectorAll(FORBIDDEN_SELECTOR)].map((element) => element.outerHTML.slice(0, 80))).toEqual([]);
-  const attributes = [...root.querySelectorAll('*')].flatMap((element) =>
-    [...element.attributes].map((attribute) => attribute.name.toLowerCase()).filter((name) => FORBIDDEN_ATTRIBUTES.test(name)),
-  );
-  expect(attributes).toEqual([]);
-  expect(root.innerHTML.match(/.{0,60}(?:\[object |evil\.example|javascript:).{0,20}/g) ?? []).toEqual([]);
-};
-
-/** The client render's markup, inert, with the document's last words in it. */
-const clientHtml = (element: React.ReactElement): string =>
-  runWithTimeout(() => {
-    const { container, unmount } = render(element);
-    expectInert(container);
-    expect(container.textContent).toContain('The end.');
-    const html = normalize(container.innerHTML);
-    unmount();
-    return html;
-  }, 10000);
-
-/** Server markup, inert, with the document's last words in it. */
-const serverHtml = (element: React.ReactElement): string =>
-  runWithTimeout(() => {
-    let html = '';
-    expect(() => {
-      html = renderToStaticMarkup(element);
-    }).not.toThrow();
-    const host = document.createElement('div');
-    host.innerHTML = html;
-    expectInert(host);
-    expect(html).toContain('The end.');
-    return normalize(html);
-  }, 10000);
 
 type Renderer = [name: string, renderMd: (props: MdProps) => React.ReactElement];
 
@@ -116,32 +49,6 @@ const LEVELS: Array<[name: string, props: Partial<MdProps>]> = [
   ['untrustedPreset', { presets: [untrustedPreset] }],
   ['sanitize: strictSanitizePolicy', { sanitize: strictSanitizePolicy }],
 ];
-
-/** The partials the documents use: each shows the value it is given. */
-const PARTIALS = {
-  block: 'Partial {% $value %} body.',
-  inline: 'inline {% $value %} text',
-};
-
-/** Every place the Markdown reads the variable `v`, then a last paragraph. */
-const sitesDocument = (v: string): string =>
-  [
-    `Before {% ${v} %} after.`,
-    `{% ${v} %}`,
-    `# Heading {% ${v} %}`,
-    `## Anchor {% id=${v} %}`,
-    `- Item {% ${v} %}\n- Second item`,
-    `| Head | Other |\n|---|---|\n| Cell {% ${v} %} | d |`,
-    `A [link {% ${v} %}](/x) here.`,
-    `Some **bold {% ${v} %}** text.`,
-    `> Quote {% ${v} %}`,
-    `{% if true %}\nIn a condition: {% ${v} %}\n{% /if %}`,
-    `Through a function: {% default(${v}, "none") %}`,
-    '```js {% content=' + v + ' %}\nfence body\n```',
-    `{% partial file="block" variables={value: ${v}} /%}`,
-    `Inline partial: {% partial file="inline" variables={value: ${v}} /%} here.`,
-    'The end.',
-  ].join('\n\n');
 
 /** A value's YAML text as JavaScript, as `parseYamlFrontmatter` reads it (aliases make the same object). */
 const valueOf = (yaml: string): unknown => parseYamlFrontmatter(`x: ${yaml}`).x;
@@ -536,6 +443,151 @@ describe('real Markdoc tags keep rendering', () => {
       />,
     );
     expect(container.querySelector('p')).toHaveTextContent('A Text value, 42, [], onetwo.');
+  });
+});
+
+// A `transform` hook can put a React element in an attribute of an app's own tag, to pass rendered
+// content to its component, and build that element around variable data. Markdoc's renderer walks
+// an attribute value all the way down, React elements included (it copies an element's own keys and
+// walks its `props`), so a tag shape inside such an element turned into an element again: with the
+// script payload as the child of a `span` in a Note's `title`, the server markup held
+// `<span><script>alert(1)</script></span>`. Data that only looks like a tag is plain data there
+// too: no forbidden element or attribute appears and the document renders, wherever the shape sits
+// in the element (its child, one element deeper, another prop of an app component's element, an
+// element in a list). Whether the element around it stays is not pinned.
+//
+// The same walk reads every own key of an element. Under React's development build an element a
+// hook builds while `<Md>` renders carries `_owner`, the fiber that renders `<Md>`, which leads back
+// to itself: in a client render Markdoc's renderer followed it until the stack overflowed, so the
+// whole document rendered nothing, a real element with real children too. And the copy of an
+// element with several children (`createElement('span', null, 'Real ', strong)`) holds them as a
+// list, which React warned about ("Each child in a list should have a unique key"). Real elements,
+// and real tags inside them, keep rendering, wherever the hook builds them, with no React warning.
+
+describe('data that looks like a Markdoc tag, inside a React element a transform hook puts in an attribute', () => {
+  failOnConsoleError();
+
+  /** An app component a hook builds an element of: shows its `label` prop. */
+  const Labelled: React.FC<{ label?: React.ReactNode }> = ({ label }) => <span data-labelled="">{label}</span>;
+
+  const content = '{% note %}\nBody\n{% /note %}\n\nThe end.';
+  const config = noteConfig as MdProps['config'];
+
+  /**
+   * A hook that sets attributes of every Note: the ones `build` makes while `<Md>` renders (the hook
+   * runs then, as an app's hook does), or ones built before.
+   */
+  const hook = (build: (() => Record<string, unknown>) | Record<string, unknown>): MdTransform => (tree) => {
+    visit(tree, 'Note', (tag) => {
+      Object.assign(tag.attributes, typeof build === 'function' ? build() : build);
+    });
+    return tree;
+  };
+
+  const PLACES: Array<[name: string, place: (value: unknown) => Record<string, unknown>]> = [
+    ['the child of a span in the title', (value) => ({ title: React.createElement('span', null, value as React.ReactNode) })],
+    [
+      'a child of a span in the title, between text',
+      (value) => ({ title: React.createElement('span', null, 'Before ', value as React.ReactNode, ' after') }),
+    ],
+    [
+      'one element deeper: the child of an em in a span',
+      (value) => ({ title: React.createElement('span', null, React.createElement('em', null, value as React.ReactNode)) }),
+    ],
+    ["another prop than children: the label of an app component's element", (value) => ({ title: React.createElement(Labelled, { label: value as React.ReactNode }) })],
+    ['the child of a span in a list attribute', (value) => ({ items: [React.createElement('span', { key: 'shape' }, value as React.ReactNode), 'listed'] })],
+  ];
+
+  /** Client and server markup of `<Md>` and the client `Md`, and `MdStream`: no forbidden element or attribute, the document renders. */
+  const expectInertEverywhere = (transform: MdTransform) => {
+    clientHtml(<Md config={config} content={content} transform={transform} />);
+    serverHtml(<Md config={config} content={content} transform={transform} />);
+    clientHtml(<MdStream config={config} content={content} transform={transform} />);
+    serverHtml(<ClientMd config={config} content={content} transform={transform} />);
+  };
+
+  describe.each(PLACES)('%s, built by the hook while <Md> renders', (_place, place) => {
+    test.each(PAYLOAD_CASES)('%s: no forbidden element or attribute, and the document renders (client and server markup)', (_name, yaml) => {
+      const value = valueOf(yaml);
+      expectInertEverywhere(hook(() => place(value)));
+    });
+  });
+
+  describe.each(PLACES)('%s, built before <Md> renders', (_place, place) => {
+    test.each(PAYLOAD_CASES)('%s: no forbidden element or attribute, and the document renders (client and server markup)', (_name, yaml) => {
+      expectInertEverywhere(hook(place(valueOf(yaml))));
+    });
+  });
+
+  test.each(
+    TAG_SHAPE_PAYLOADS.filter((payload) =>
+      ['a script element', 'a div with dangerouslySetInnerHTML', 'a tag shape that holds itself (YAML alias)', 'children that are a string'].includes(payload.name),
+    ).map((payload) => [payload.name, payload.yaml] as const),
+  )('%s as the child of a span the hook builds, streamed one character at a time: every step renders with no forbidden element or attribute, and it ends equal to <Md>', (_name, yaml) => {
+    const value = valueOf(yaml);
+    const transform = hook(() => PLACES[0][1](value));
+    const { container, rerender } = render(<MdStream config={config} content="" transform={transform} />);
+    const found: Array<[number, string]> = [];
+    for (let end = 1; end <= content.length; end += 1) {
+      runWithTimeout(() => act(() => rerender(<MdStream config={config} content={content.slice(0, end)} transform={transform} />)), 10000);
+      for (const element of container.querySelectorAll(FORBIDDEN_SELECTOR)) found.push([end, element.outerHTML.slice(0, 60)]);
+    }
+    expect(found).toEqual([]);
+    expect(container.textContent).toContain('The end.');
+    const reference = render(<Md config={config} content={content} transform={transform} />);
+    expect(sameDom(container, reference.container)).toBe(true);
+  });
+
+  /** Real elements with a real child, in the title, in another prop and in a list attribute. */
+  const real = (): Record<string, unknown> => ({
+    title: React.createElement('span', { 'data-real': '' }, React.createElement('strong', null, 'child')),
+    items: [React.createElement(Labelled, { key: 'labelled', label: React.createElement('em', null, 'label') }), 'listed'],
+  });
+
+  /** The same, with several children: text and an element. */
+  const realWithSeveralChildren = (): Record<string, unknown> => ({
+    title: React.createElement('span', { 'data-real': '' }, 'Real ', React.createElement('strong', null, 'child')),
+    items: [React.createElement(Labelled, { key: 'labelled', label: React.createElement('em', null, 'label') }), 'listed'],
+  });
+
+  /** Renders the real elements in every renderer, client and server, with no React warning (`failOnConsoleError`). */
+  const expectReal = (transform: MdTransform, titleText: string, titleHtml: RegExp) => {
+    for (const renderMd of [(p: MdProps) => <Md {...p} />, (p: MdProps) => <ClientMd {...p} />, (p: MdProps) => <MdStream {...p} />]) {
+      const { container, unmount } = runWithTimeout(() => render(renderMd({ config, content, transform })), 10000);
+      expect(container.querySelector('[data-title] span[data-real] strong')).toHaveTextContent('child');
+      expect(container.querySelector('[data-title] span[data-real]')).toHaveTextContent(titleText);
+      expect(container.querySelector('[data-items] [data-labelled] em')).toHaveTextContent('label');
+      expect(container.textContent).toContain('The end.');
+      unmount();
+      expect(serverHtml(renderMd({ config, content, transform }))).toMatch(titleHtml);
+    }
+  };
+
+  test('a real element with a real child, built before <Md> renders, keeps rendering (control, passes before the change)', () => {
+    expectReal(hook(real()), 'child', /<span data-real=""><strong>child<\/strong><\/span>/);
+  });
+
+  test('a real element with several children (text and an element), built before <Md> renders, renders with no React warning', () => {
+    expectReal(hook(realWithSeveralChildren()), 'Real child', /<span data-real="">Real <strong>child<\/strong><\/span>/);
+  });
+
+  test('a real element the hook builds while <Md> renders renders, also in a client render', () => {
+    expectReal(hook(real), 'child', /<span data-real=""><strong>child<\/strong><\/span>/);
+    expectReal(hook(realWithSeveralChildren), 'Real child', /<span data-real="">Real <strong>child<\/strong><\/span>/);
+  });
+
+  test('a real Markdoc tag inside such an element keeps rendering (built before <Md> renders, passes before the change), also when the hook builds the element', () => {
+    const withTag = (): Record<string, unknown> => ({
+      title: React.createElement('span', { 'data-real': '' }, new Markdoc.Tag('em', {}, ['tag child']) as unknown as React.ReactNode),
+    });
+    for (const transform of [hook(withTag()), hook(withTag)]) {
+      for (const renderMd of [(p: MdProps) => <Md {...p} />, (p: MdProps) => <MdStream {...p} />]) {
+        const { container, unmount } = runWithTimeout(() => render(renderMd({ config, content, transform })), 10000);
+        expect(container.querySelector('[data-title] span[data-real] em')).toHaveTextContent('tag child');
+        unmount();
+      }
+      expect(serverHtml(<Md config={config} content={content} transform={transform} />)).toMatch(/<span data-real=""><em>tag child<\/em><\/span>/);
+    }
   });
 });
 
