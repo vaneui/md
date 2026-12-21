@@ -133,7 +133,11 @@ describe.each(LEVELS)('a vaneui fence id that is not a string or a number, at %s
   test('two siblings whose ids are maps render both, without a duplicate key', () => {
     const yaml = 'Col:\n  - Text:\n      id: {a: 1}\n      text: one\n  - Text:\n      id: {b: 2}\n      text: two';
     const { container } = render(<Md {...base} {...levelProps} content={documentWith(yaml)} />);
-    expect([...container.querySelectorAll('.vane-col .vane-text')].map((element) => element.textContent)).toEqual(['one', 'two']);
+    // The document is a Col too, and its paragraphs are Texts: read the fence's own Col, inside it.
+    const fenceCols = container.querySelectorAll('.vaneui-md .vane-col');
+    expect(fenceCols).toHaveLength(1);
+    expect([...fenceCols[0].querySelectorAll('.vane-text')].map((element) => element.textContent)).toEqual(['one', 'two']);
+    expect(container.textContent).toContain('After the fence.');
   });
 });
 
@@ -307,6 +311,32 @@ describe('sanitizeSpecProps and renderSpec at the floor', () => {
 /** A parser that returns the YAML value as it is (see stream-fence.test.tsx). */
 const rawParser = (raw: string) => parse(raw) as Record<string, unknown>;
 
+/**
+ * Whether two rendered documents are the same DOM, as `sameDom` in stream-fence.test.tsx reads
+ * them: the same elements, text and attribute values, ids from `useId` aside, in any attribute
+ * order. A prop that arrives in the middle of a stream is written after the attributes its
+ * element was created with, so the markup of a streamed element can list them in another order.
+ */
+const sameDom = (received: HTMLElement, expected: HTMLElement): void => {
+  const normalized = (root: HTMLElement) => {
+    const copy = root.cloneNode(true) as HTMLElement;
+    for (const element of [copy, ...copy.querySelectorAll('*')]) {
+      for (const attribute of [...element.attributes]) element.setAttribute(attribute.name, normalize(attribute.value));
+    }
+    return copy;
+  };
+  const [a, b] = [normalized(received), normalized(expected)];
+  if (!a.isEqualNode(b)) expect(a.innerHTML).toBe(b.innerHTML);
+};
+
+/** A client render of `<Md>`, checked like `clientHtml` (the paragraph after the fence, no error card), still mounted. */
+const clientDom = (element: React.ReactElement): HTMLElement => {
+  const { container } = render(element);
+  expect(container.textContent).toContain('After the fence.');
+  expect(container.textContent).not.toMatch(ERROR_TEXT);
+  return container;
+};
+
 /** Every payload's fence, each holding `value`, with a paragraph between them. */
 const streamedDocument = (value?: string): string =>
   [
@@ -332,8 +362,7 @@ describe('MdStream, a vaneui fence streamed one character at a time, with props 
       if (ERROR_TEXT.test(container.textContent ?? '')) errors.push([end, JSON.stringify(content.slice(0, end).split('\n').pop())]);
     }
     expect(errors).toEqual([]);
-    const streamed = normalize(container.innerHTML);
-    expect(streamed).toBe(clientHtml(<Md {...props} content={content} />));
-    expect(streamed).toBe(clientHtml(<Md {...props} content={streamedDocument()} />));
+    sameDom(container, clientDom(<Md {...props} content={content} />));
+    sameDom(container, clientDom(<Md {...props} content={streamedDocument()} />));
   });
 });

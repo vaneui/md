@@ -2,11 +2,12 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { act, render } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import Markdoc from '@markdoc/markdoc';
+import Markdoc, { type Config, type ValidateError } from '@markdoc/markdoc';
 import { Md } from '../components/md';
 import { Md as ClientMd } from '../client';
 import { MdStream } from '../stream';
-import { defaultComponents } from '../config/default-config';
+import { defaultComponents, defaultNodesConfig, defaultTagsConfig } from '../config/default-config';
+import { parseMarkdown } from '../tags';
 import { headingAnchors, visit, type MdTransform } from '../transform';
 import { untrustedPreset } from '../preset';
 import { parseYamlFrontmatter } from '../yaml';
@@ -440,6 +441,31 @@ describe('class, set by the Markdown: Markdoc reads it as text, and the document
     expect(container.textContent).toContain('The end.');
     expect(container.innerHTML).not.toMatch(/\[object |NaN|Infinity/);
     expect(serverHtml(<Md {...base} content={content} />)).not.toMatch(/\[object |NaN|Infinity/);
+  });
+});
+
+// `Markdoc.validate` checks each attribute against its schema's `type` and reports a value of
+// another type. A schema that turned the value into text there (`String(value)`, a template
+// string, `matches`, whose message Markdoc writes with the value in it) made validation throw on
+// such a value instead of reporting it, as the partial tag's `file` type did (partials.test.tsx).
+// The package's nodes and its `include` tag report it (passes before the change).
+
+describe("Markdoc.validate, with the package's config, on every site holding a value that is not text (passes before the change)", () => {
+  const config = { nodes: defaultNodesConfig, tags: defaultTagsConfig } as Config;
+
+  test.each(UNWRITABLE)('$kind: reported, never thrown, as written and after the variables are resolved', (value) => {
+    const ast = parseMarkdown(FULL_DOCUMENT(value));
+    const variables = { markdoc: { frontmatter: parseYamlFrontmatter(String(ast.attributes.frontmatter)) } };
+    let errors: ValidateError[] = [];
+    expect(() => {
+      errors = Markdoc.validate(ast, { ...config, variables });
+    }).not.toThrow();
+    if (value.yaml === undefined) expect(errors.length).toBeGreaterThan(0);
+    expect(() => {
+      errors = Markdoc.validate(ast.resolve({ ...config, variables }), { ...config, variables });
+    }).not.toThrow();
+    expect(errors.length).toBeGreaterThan(0);
+    for (const { error } of errors) expect(error.message).not.toMatch(/\[object |`1,2`|'1,2'/);
   });
 });
 
