@@ -6,8 +6,11 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import Markdoc, { type Node } from '@markdoc/markdoc';
 import OldMarkdoc from 'markdoc-0.5.10';
 import { Md } from '../components/md';
+import { Md as ClientMd } from '../client';
 import { MdStream } from '../stream';
 import { untrustedPreset } from '../preset';
+import { splitBlocks } from '../splitBlocks';
+import { defaultTagsConfig } from '../config/default-config';
 import { parseMarkdown } from '../tags';
 import { guardInlineNesting, type Token } from '../tokenizer';
 import { runWithTimeout } from './runWithTimeout';
@@ -460,4 +463,281 @@ describe('values nested deep in tag syntax', () => {
       expect(JSON.stringify(parseMarkdown(doc))).toBe(JSON.stringify(Markdoc.parse(doc)));
     });
   });
+});
+
+// Values nested deep in tag syntax inside a code block. Markdoc reads tags in a fence's info (an
+// annotation such as ```` ```js {% id=... %} ````) and in its content (variables and functions a code
+// block fills in) with the same tag parser, by recursion, so in 1.7.0 a tag in fence content nested
+// 20,000 deep, `{% default([[...3,000 deep...]], 1) %}` in fence content, or a fence info annotation
+// 3,000 or 20,000 deep threw "Maximum call stack size exceeded", and the whole document rendered
+// nothing (the parse itself threw at 20,000 levels, so `parseMarkdown` and `splitBlocks` did too).
+// As the CHANGELOG and the README say: the document renders, the code block shows its content as it
+// is written, an annotation nested that deep is left out (the code block keeps its language), and
+// `Markdoc.validate` reports a `fence-tag-error` on the fence for the info and a parse error for the
+// tag in the content, as it does for other tag syntax the parser cannot read there.
+
+describe('values nested deep in tag syntax inside a code block', () => {
+  let errorSpy: jest.SpyInstance;
+  beforeEach(() => {
+    errorSpy = jest.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+      throw new Error(`console.error: ${args.map(String).join(' ')}`);
+    });
+  });
+  afterEach(() => errorSpy.mockRestore());
+
+  const deepList = (depth: number) => `${'['.repeat(depth)}1${']'.repeat(depth)}`;
+
+  /** Error components that name themselves: a code block shows no error card for the tags it holds. */
+  const BlockError = ({ children }: { children?: React.ReactNode }) => <div data-testid="block-error">{children}</div>;
+  const InlineError = ({ children }: { children?: React.ReactNode }) => <span data-testid="inline-error">{children}</span>;
+  const config = { components: { MdError: BlockError, MdErrorInline: InlineError } };
+
+  /** The words an error about nesting says. */
+  const NESTING = /nest|depth|deep/i;
+
+  interface FenceCase {
+    name: string;
+    /** The whole fence, opening and closing lines included. */
+    fence: string;
+    /** The code the block shows: its content as written. */
+    code: string;
+    /** Where the over-deep tag is: the fence's info line or its content. */
+    place: 'info' | 'content';
+  }
+
+  const contentCase = (name: string, tag: string): FenceCase => {
+    const code = `const before = 1;\n${tag}\nconst after = 2;\n`;
+    return { name, fence: `\`\`\`js\n${code}\`\`\``, code, place: 'content' };
+  };
+  const infoCase = (name: string, depth: number): FenceCase => {
+    const code = 'const a = 1;\n';
+    return { name, fence: `\`\`\`js {% id=${deepList(depth)} %}\n${code}\`\`\``, code, place: 'info' };
+  };
+
+  const CASES: FenceCase[] = [
+    contentCase('a tag in the content holding a list nested 20,000 deep', `{% x=${deepList(20000)} %}`),
+    contentCase('a function argument in the content holding a list nested 3,000 deep', `{% default(${deepList(3000)}, 1) %}`),
+    infoCase('an info annotation holding a list nested 3,000 deep', 3000),
+    infoCase('an info annotation holding a list nested 20,000 deep', 20000),
+  ];
+
+  /** The document: a paragraph, the fence, then a paragraph that must still render. */
+  const documentOf = (fence: string) => `Before.\n\n${fence}\n\nAfter.`;
+
+  /** The code block of a rendered document: its code, its language, and the name of the box that scrolls it. */
+  const codeBlockOf = (root: Element) => {
+    const blocks = root.querySelectorAll('pre code');
+    expect(blocks).toHaveLength(1);
+    return {
+      text: blocks[0].textContent,
+      className: blocks[0].getAttribute('class'),
+      label: root.querySelector('[role="group"]')?.getAttribute('aria-label'),
+    };
+  };
+
+  /** What every render of a case shows: the code as written, in a `js` block, no error card, no id, the paragraphs around it. */
+  const expectCodeAsWritten = (root: Element, { code }: FenceCase) => {
+    expect(codeBlockOf(root)).toEqual({ text: code, className: 'language-js', label: 'Code, js' });
+    expect([...root.querySelectorAll('p')].map((p) => p.textContent)).toEqual(['Before.', 'After.']);
+    expect(root.querySelector('[data-testid="block-error"], [data-testid="inline-error"]')).toBeNull();
+    // The over-deep annotation is left out: nothing it would set reaches the page.
+    expect(root.querySelector('[id]')).toBeNull();
+  };
+
+  test('the harness: shallow tag syntax the parser cannot read in a fence shows as written, with no error card (control, passes before the change)', () => {
+    const fence = '```js {% foo= %}\nconst before = 1;\n{% foo bar= %}\nconst after = 2;\n```';
+    const { result } = timed(() => render(<Md content={documentOf(fence)} config={config} />));
+    expect(codeBlockOf(result.container)).toEqual({ text: 'const before = 1;\n{% foo bar= %}\nconst after = 2;\n', className: 'language-js', label: 'Code, js' });
+    expect(result.container.querySelector('[data-testid]')).toBeNull();
+    const errors = Markdoc.validate(parseMarkdown(documentOf(fence)), { tags: defaultTagsConfig }).map(({ type, error }) => [type, error.id]);
+    expect(errors).toEqual(expect.arrayContaining([['fence', 'fence-tag-error'], ['error', 'parse-error']]));
+  });
+
+  describe.each(CASES.map((fenceCase) => [fenceCase.name, fenceCase] as const))('%s', (_name, fenceCase) => {
+    const content = documentOf(fenceCase.fence);
+
+    test('<Md> returns quickly and shows the code as written, in a js block, and the paragraphs around it', () => {
+      const { result, ms } = timed(() => render(<Md content={content} config={config} />));
+      expect(ms).toBeLessThan(2000);
+      expectCodeAsWritten(result.container, fenceCase);
+    });
+
+    test('the same with untrustedPreset', () => {
+      const { result, ms } = timed(() => render(<Md content={content} config={config} presets={[untrustedPreset]} />));
+      expect(ms).toBeLessThan(2000);
+      expectCodeAsWritten(result.container, fenceCase);
+    });
+
+    test('the client Md renders the same', () => {
+      const { result, ms } = timed(() => render(<ClientMd content={content} config={config} />));
+      expect(ms).toBeLessThan(2000);
+      expectCodeAsWritten(result.container, fenceCase);
+    });
+
+    test('MdStream renders the same, equal to <Md>', () => {
+      const { result, ms } = timed(() => render(<MdStream content={content} config={config} />));
+      expect(ms).toBeLessThan(2000);
+      expectCodeAsWritten(result.container, fenceCase);
+      const reference = timed(() => render(<Md content={content} config={config} />)).result;
+      expect(sameDom(result.container, reference.container)).toBe(true);
+    });
+
+    test('server markup returns and holds the code as written (default components and untrustedPreset)', () => {
+      for (const element of [<Md key="md" content={content} />, <Md key="untrusted" content={content} presets={[untrustedPreset]} />, <MdStream key="stream" content={content} />]) {
+        const { result: html, ms } = timed(() => renderToStaticMarkup(element));
+        expect(ms).toBeLessThan(2000);
+        const host = document.createElement('div');
+        host.innerHTML = html;
+        expectCodeAsWritten(host, fenceCase);
+      }
+    });
+
+    test(`Markdoc.validate on the parsed document reports ${fenceCase.place === 'info' ? "a fence-tag-error on the fence" : 'a parse error for the tag'}, with a message about the nesting`, () => {
+      const { result: ast, ms } = timed(() => parseMarkdown(content));
+      expect(ms).toBeLessThan(2000);
+      const errors = timed(() => Markdoc.validate(ast, { tags: defaultTagsConfig })).result;
+      const expected = fenceCase.place === 'info' ? { type: 'fence', id: 'fence-tag-error' } : { type: 'error', id: 'parse-error' };
+      const found = errors.filter(({ type, error }) => type === expected.type && error.id === expected.id);
+      expect(found).toHaveLength(1);
+      expect(found[0].error.message).toMatch(NESTING);
+    });
+
+    test('splitBlocks returns the three blocks, the fence as written', () => {
+      const { result: blocks, ms } = timed(() => splitBlocks(content));
+      expect(ms).toBeLessThan(2000);
+      expect(blocks.map((block) => block.trim())).toEqual(['Before.', fenceCase.fence, 'After.']);
+    });
+
+    test('fed to MdStream in pieces: every step returns quickly with the paragraph before it, the code shown so far is the start of the code as written, and it ends equal to <Md>', () => {
+      // About 60 steps for each case: pieces of 97 characters for the cases 3,000 deep, larger ones for 20,000.
+      const piece = content.length > 20000 ? 997 : 97;
+      const { container, rerender } = render(<MdStream content="" config={config} />);
+      for (let end = piece; end < content.length + piece; end += piece) {
+        const { ms } = timed(() => act(() => rerender(<MdStream content={content.slice(0, end)} config={config} />)));
+        expect([end, ms < 2000]).toEqual([end, true]);
+        expect([end, container.querySelector('p')?.textContent]).toEqual([end, 'Before.']);
+        const code = container.querySelector('pre code')?.textContent ?? '';
+        expect([end, fenceCase.code.startsWith(code)]).toEqual([end, true]);
+      }
+      expectCodeAsWritten(container, fenceCase);
+      const reference = timed(() => render(<Md content={content} config={config} />)).result;
+      expect(sameDom(container, reference.container)).toBe(true);
+    });
+  });
+
+  // The same fences one level down: Markdoc's core rule reads every fence of the document, in a list
+  // item and a quote too, and a Markdown-string partial is parsed the same way.
+  const nested = (prefix: string, rest: string, fence: string) =>
+    fence
+      .split('\n')
+      .map((line, index) => `${index === 0 ? prefix : rest}${line}`)
+      .join('\n');
+  const deepContent = CASES[0];
+  const deepInfo = CASES[3];
+
+  test.each([
+    ['a tag in the content 20,000 deep, in a list item', nested('- ', '  ', deepContent.fence), deepContent.code],
+    ['an info annotation 20,000 deep, in a list item', nested('- ', '  ', deepInfo.fence), deepInfo.code],
+    ['a tag in the content 20,000 deep, in a quote', nested('> ', '> ', deepContent.fence), deepContent.code],
+    ['an info annotation 20,000 deep, in a quote', nested('> ', '> ', deepInfo.fence), deepInfo.code],
+  ])('%s: <Md>, the client Md, MdStream and server markup show the code as written, and the paragraphs around it', (_name, block, code) => {
+    const content = documentOf(block);
+    for (const element of [
+      <Md key="md" content={content} config={config} />,
+      <Md key="untrusted" content={content} config={config} presets={[untrustedPreset]} />,
+      <ClientMd key="client" content={content} config={config} />,
+      <MdStream key="stream" content={content} config={config} />,
+    ]) {
+      const { result, ms } = timed(() => render(element));
+      expect(ms).toBeLessThan(2000);
+      expectCodeAsWritten(result.container, { name: '', fence: block, code, place: 'content' });
+      result.unmount();
+    }
+    const host = document.createElement('div');
+    host.innerHTML = timed(() => renderToStaticMarkup(<Md content={content} presets={[untrustedPreset]} />)).result;
+    expectCodeAsWritten(host, { name: '', fence: block, code, place: 'content' });
+  });
+
+  test.each([
+    ['a tag in the content 20,000 deep', deepContent],
+    ['an info annotation 20,000 deep', deepInfo],
+  ])('%s in a Markdown-string partial: the partial and the document after it render, the code as written', (_name, fenceCase) => {
+    const content = 'Before.\n\n{% partial file="deep" /%}\n\nAfter.';
+    const { result, ms } = timed(() => render(<Md content={content} config={{ ...config, partials: { deep: `${fenceCase.fence}\n\nPartial after.` } }} />));
+    expect(ms).toBeLessThan(2000);
+    expect(codeBlockOf(result.container)).toEqual({ text: fenceCase.code, className: 'language-js', label: 'Code, js' });
+    expect([...result.container.querySelectorAll('p')].map((p) => p.textContent)).toEqual(['Before.', 'Partial after.', 'After.']);
+  });
+
+  test('values nested 50 deep in a fence parse exactly as Markdoc.parse reads them, and render as before (passes before the change)', () => {
+    const doc = documentOf(`\`\`\`js {% process=false %}\nx\n\`\`\`\n\n\`\`\`js\nconst before = 1;\n{% default(${deepList(50)}, 1) %}\nconst after = 2;\n\`\`\``);
+    expect(JSON.stringify(parseMarkdown(doc))).toBe(JSON.stringify(Markdoc.parse(doc)));
+    const info = documentOf(`\`\`\`js {% id=${deepList(50)} %}\nconst a = 1;\n\`\`\``);
+    expect(JSON.stringify(parseMarkdown(info))).toBe(JSON.stringify(Markdoc.parse(info)));
+    expect(Markdoc.validate(parseMarkdown(info), { tags: defaultTagsConfig }).map(({ error }) => error.id)).not.toContain('fence-tag-error');
+  });
+});
+
+// Unclosed tag openers. Markdoc looks for the end of a tag that opens with `{%`, and an opener
+// that never closes makes it scan to the end of the source, once per opener: a cost that grows with
+// the square of the source, which Markdoc's own parse has. 1.7.0 added nothing to it. The guard for
+// values nested deep in tag syntax, added after 1.7.0, scanned each unclosed opener to the end of the
+// source as well, before Markdoc did, so the same source took twice to three times as long: 20,000
+// lines of `{% aN` rendered in 22.0s where 1.7.0 took 10.6s, `splitBlocks` on them took 20.7s against
+// 9.1s, `{% x ` 20,000 times in one paragraph 13.4s against 6.1s, and a code block holding 20,000
+// lines of `{% aN` 23.0s against 10.2s. These
+// tests hold the package to the cost of Markdoc's own scan: on the same source, `parseMarkdown` and
+// `splitBlocks` take at most 1.5 times as long as `Markdoc.parse` (the median of three runs, each
+// under the watchdog). Timing tests: they compare two times taken on the same machine one after the
+// other, but can still fail under heavy load; run them alone before treating a failure as a
+// regression.
+
+describe('timing: unclosed tag openers cost no more than Markdoc.parse spends on them (timing test, run alone before treating a failure as a regression)', () => {
+  const COUNT = 5000;
+  const RUNS = 3;
+  const RATIO = 1.5;
+
+  const linesOf = (count: number) => Array.from({ length: count }, (_, index) => `{% a${index}`).join('\n');
+  const inlineOf = (count: number) => `Text ${'{% x '.repeat(count)}`;
+  const fenceOf = (count: number) => `\`\`\`js\n${linesOf(count)}\n\`\`\`\n\nAfter.`;
+
+  const SOURCES: Array<[name: string, source: (count: number) => string]> = [
+    ['5,000 lines that each open a tag and never close it', linesOf],
+    ['5,000 unclosed openers in one paragraph', inlineOf],
+    ['a code block holding 5,000 lines of unclosed openers', fenceOf],
+  ];
+
+  /** The median time `fn` and `reference` take on `source`, run one after the other, each under the watchdog. */
+  const medians = (source: string, fn: (source: string) => unknown, reference: (source: string) => unknown) => {
+    const ours: number[] = [];
+    const theirs: number[] = [];
+    for (let run = 0; run < RUNS; run++) {
+      theirs.push(timed(() => runWithTimeout(() => reference(source), 60000)).ms);
+      ours.push(timed(() => runWithTimeout(() => fn(source), 60000)).ms);
+    }
+    const median = (times: number[]) => times.slice().sort((a, b) => a - b)[Math.floor(times.length / 2)];
+    return { ours: median(ours), theirs: median(theirs) };
+  };
+
+  /** Fails when `fn` takes more than `RATIO` times as long as `Markdoc.parse` on the same source. */
+  const expectAtMostMarkdocsCost = (makeSource: (count: number) => string, fn: (source: string) => unknown) => {
+    // Warm up both on a small source, so neither run pays for compiling the code.
+    medians(makeSource(COUNT / 10), fn, (source) => Markdoc.parse(source));
+    const { ours, theirs } = medians(makeSource(COUNT), fn, (source) => Markdoc.parse(source));
+    expect({ ours: Math.round(ours), markdoc: Math.round(theirs), slower: ours > theirs * RATIO }).toEqual({
+      ours: Math.round(ours),
+      markdoc: Math.round(theirs),
+      slower: false,
+    });
+  };
+
+  test.each(SOURCES)('%s: parseMarkdown takes at most 1.5 times as long as Markdoc.parse', (_name, makeSource) => {
+    // The source parses as Markdoc reads it: the openers stay text.
+    expect(JSON.stringify(parseMarkdown(makeSource(50)))).toBe(JSON.stringify(Markdoc.parse(makeSource(50))));
+    expectAtMostMarkdocsCost(makeSource, (source) => parseMarkdown(source));
+  }, 180000);
+
+  test('5,000 lines that each open a tag and never close it: splitBlocks takes at most 1.5 times as long as Markdoc.parse', () => {
+    expectAtMostMarkdocsCost(linesOf, (source) => splitBlocks(source));
+  }, 180000);
 });

@@ -1,6 +1,8 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import '@testing-library/jest-dom';
+import Markdoc from '@markdoc/markdoc';
 import { ThemeProvider } from '@vaneui/ui';
 import { Md } from '../components/md';
 import {
@@ -16,6 +18,9 @@ import {
 import { MdCode } from '../components/text/MdCode';
 import { MdInline } from '../components/structure/MdInline';
 import { MdBlockquote } from '../components/blocks/MdBlockquote';
+import { MdFence } from '../components/code/MdFence';
+import type { MdTransform } from '../transform';
+import type { MdProps } from '../types';
 import { createMd } from '../createMd';
 import {
   defaultRendererTheme,
@@ -23,6 +28,7 @@ import {
   type MdRendererTheme,
 } from '../rendererTheme';
 import { declarationsOf } from './styleProps';
+import { failOnConsoleError, sameDom } from './variableSites';
 
 describe('rendererTheme — default visuals (regression)', () => {
   test('inline code renders with secondary appearance by default', () => {
@@ -903,5 +909,178 @@ describe('Md instances — rendererTheme isolation', () => {
     const b = container.querySelector('[data-testid="instance-b"] .font-mono[data-appearance]');
     expect(a).toHaveAttribute('data-appearance', 'success');
     expect(b).toHaveAttribute('data-appearance', 'danger');
+  });
+});
+
+// A built-in renderer element that a tag's `transform` or a `transform` hook puts in an attribute
+// value (`React.createElement(MdCode, {content: "x"})` in an app tag's attribute), which an app's own
+// component then shows. Only elements Markdoc creates for a built-in renderer get `mdContext`; one
+// rendered anywhere else renders with `defaultRendererTheme`, no highlight and no fence parser. In
+// 1.7.0 Markdoc's renderer copied such an element, so it rendered as the renderer does on its own:
+// with `rendererTheme: {mdCode: {primary: true}}` the document's own inline code was primary and the
+// code in the attribute `data-appearance="secondary"`. The renderer that makes such elements again
+// (for elements built while `<Md>` renders, and with several children) made them through the
+// document's own `createElement`, which gave them the document's `mdContext`, so that code turned
+// primary. The decision is to keep 1.7.0's behaviour: the element renders exactly as it does on its
+// own, outside `<Md>`, through `<Md>`, the client `Md` (prop and provider) and `MdStream`, client and
+// server markup, with one child and with several (a built-in renderer among them), with no React
+// warning (no key warning for several children). The document's own nodes take the theme, which
+// shows the theme was in effect.
+
+describe('a built-in renderer element in an attribute value renders as on its own, without the document\'s mdContext', () => {
+  failOnConsoleError();
+
+  /** An app component that shows its `node` attribute. */
+  const Show: React.FC<{ node?: React.ReactNode }> = ({ node }) => <div data-show="">{node}</div>;
+
+  /** An app component that shows its `label` prop. */
+  const Labelled: React.FC<{ label?: React.ReactNode }> = ({ label }) => <span data-labelled="">{label}</span>;
+
+  /** The document's theme: inline code, a quote and a code block each look different under it. */
+  const theme: MdRendererTheme = { mdCode: { primary: true }, mdBlockquote: { primary: true }, mdFence: { success: true } };
+
+  /** A highlighter that marks what it highlights: only a code block given the document's mdContext uses it. */
+  const highlight = (code: string) => <pre data-highlighted="">{code}</pre>;
+
+  /** `React.createElement` for a renderer, with the props Markdoc would give it. */
+  const el = (type: unknown, props: Record<string, unknown> | null, ...children: React.ReactNode[]) =>
+    React.createElement(type as React.ElementType, props, ...children);
+
+  const ELEMENTS: Array<[name: string, build: () => React.ReactNode]> = [
+    ['inline code (MdCode) with its content', () => el(MdCode, { content: 'x' })],
+    ['inline code (MdCode) with several children', () => el(MdCode, null, 'one ', React.createElement('em', null, 'two'), ' three')],
+    ['a quote (MdBlockquote) with one child', () => el(MdBlockquote, null, 'Quoted.')],
+    [
+      'a quote (MdBlockquote) with several children, inline code among them',
+      () => el(MdBlockquote, null, 'Quoted ', el(MdCode, { content: 'x' }), ' text.'),
+    ],
+    ['a code block (MdFence)', () => el(MdFence, { content: 'let a = 1;\n', language: 'js' })],
+    // The same renderers one level down, where the renderer walks too.
+    ['inline code among the children of a span', () => React.createElement('span', null, 'Before ', el(MdCode, { content: 'x' }), ' after')],
+    ["inline code as another prop than children: the label of an app component's element", () => React.createElement(Labelled, { label: el(MdCode, { content: 'x' }) })],
+    [
+      'inline code and a quote in a list',
+      () => [el(MdCode, { key: 'code', content: 'x' }), ' and ', el(MdBlockquote, { key: 'quote' }, 'Quoted.')],
+    ],
+  ];
+
+  /** The document: its own inline code, quote and code block, then the app tag, then a last paragraph. */
+  const content = 'Inline `own` code.\n\n> Own quote.\n\n```js\nown();\n```\n\n{% show /%}\n\nThe end.';
+
+  /** The two ways the element gets into the attribute, each with the element built before `<Md>` renders and while it renders. */
+  const WAYS: Array<[name: string, props: (build: () => React.ReactNode) => Partial<MdProps>]> = [
+    ["a tag's transform, the element built before <Md> renders", (build) => {
+      const element = build();
+      return { config: { components: { Show }, tags: { show: { render: 'Show', selfClosing: true, transform: () => new Markdoc.Tag('Show', { node: element }, []) } } } };
+    }],
+    ["a tag's transform, the element built while <Md> renders", (build) => ({
+      config: { components: { Show }, tags: { show: { render: 'Show', selfClosing: true, transform: () => new Markdoc.Tag('Show', { node: build() }, []) } } },
+    })],
+    ['a transform hook, the element built before <Md> renders', (build) => {
+      const element = build();
+      const transform: MdTransform = (tree) => {
+        if (!Array.isArray(tree) && Markdoc.Tag.isTag(tree)) tree.children.splice(-1, 0, new Markdoc.Tag('Show', { node: element }, []));
+        return tree;
+      };
+      return { config: { components: { Show } }, transform };
+    }],
+    ['a transform hook, the element built while <Md> renders', (build) => {
+      const transform: MdTransform = (tree) => {
+        if (!Array.isArray(tree) && Markdoc.Tag.isTag(tree)) tree.children.splice(-1, 0, new Markdoc.Tag('Show', { node: build() }, []));
+        return tree;
+      };
+      return { config: { components: { Show } }, transform };
+    }],
+  ];
+
+  /** The documents: `<Md>`, the client `Md` and `MdStream`, the theme given as the prop, and under a provider for the client ones. */
+  const RENDERS: Array<[name: string, renderDoc: (props: MdProps) => React.ReactElement]> = [
+    ['<Md> with the rendererTheme prop', (props) => <Md {...props} rendererTheme={theme} />],
+    ['the client Md with the rendererTheme prop', (props) => <ClientMd {...props} rendererTheme={theme} />],
+    [
+      'the client Md under a RendererThemeContext provider',
+      (props) => (
+        <RendererThemeContext.Provider value={mergeRendererTheme(defaultRendererTheme, theme)}>
+          <ClientMd {...props} />
+        </RendererThemeContext.Provider>
+      ),
+    ],
+    ['MdStream with the rendererTheme prop', (props) => <MdStream {...props} rendererTheme={theme} />],
+    [
+      'MdStream under a RendererThemeContext provider',
+      (props) => (
+        <RendererThemeContext.Provider value={mergeRendererTheme(defaultRendererTheme, theme)}>
+          <MdStream {...props} />
+        </RendererThemeContext.Provider>
+      ),
+    ],
+  ];
+
+  /** The document's own nodes take its theme and highlighter: the theme is in effect. */
+  const expectDocumentThemed = (root: Element) => {
+    const own = [...root.querySelectorAll('.font-mono[data-appearance]')].find((element) => element.textContent === 'own');
+    expect(own).toHaveAttribute('data-appearance', 'primary');
+    const quote = [...root.querySelectorAll('.vane-card')].find((element) => element.textContent === 'Own quote.' && !element.closest('[data-show]'));
+    expect(quote).toHaveAttribute('data-appearance', 'primary');
+    const ownCode = [...root.querySelectorAll('[data-highlighted]')].filter((element) => !element.closest('[data-show]')).map((element) => element.textContent);
+    expect(ownCode).toEqual(['own();\n']);
+    expect(root.textContent).toContain('The end.');
+  };
+
+  /** How what `build` makes renders on its own, outside `<Md>`, in a client render. */
+  const alone = (build: () => React.ReactNode) => {
+    const { container, unmount } = render(<>{build()}</>);
+    const html = container.innerHTML;
+    unmount();
+    return html;
+  };
+
+  describe.each(ELEMENTS)('%s', (_element, build) => {
+    test.each(WAYS)('in an app tag\'s attribute through %s: renders as on its own, client and server markup, with no React warning', (_way, propsOf) => {
+      const props = { content, highlight, ...propsOf(build) } as MdProps;
+      const expected = alone(build);
+      const expectedServer = renderToStaticMarkup(<>{build()}</>);
+      for (const [renderName, renderDoc] of RENDERS) {
+        const { container, unmount } = render(renderDoc(props));
+        expectDocumentThemed(container);
+        expect([renderName, container.querySelector('[data-show]')?.innerHTML]).toEqual([renderName, expected]);
+        unmount();
+        const html = renderToStaticMarkup(renderDoc(props));
+        expect([renderName, html.includes(`<div data-show="">${expectedServer}</div>`)]).toEqual([renderName, true]);
+      }
+    });
+  });
+
+  test.each([
+    [ELEMENTS[0][0], WAYS[0][0], ELEMENTS[0][1], WAYS[0][1]],
+    [ELEMENTS[3][0], WAYS[3][0], ELEMENTS[3][1], WAYS[3][1]],
+  ] as const)('%s, streamed to MdStream one character at a time through %s: renders as on its own at every step it shows, and it ends equal to <Md>', (_element, _way, build, propsOf) => {
+    const expected = alone(build);
+    const props = { highlight, rendererTheme: theme, ...propsOf(build) } as MdProps;
+    const { container, rerender } = render(<MdStream {...props} content="" />);
+    // Each step that shows the element and differs, with the appearances it shows (the package defaults: secondary).
+    const wrong: Array<[number, string[]]> = [];
+    for (let end = 1; end <= content.length; end += 1) {
+      act(() => rerender(<MdStream {...props} content={content.slice(0, end)} />));
+      const shown = container.querySelector('[data-show]');
+      if (shown && shown.innerHTML !== expected) {
+        wrong.push([end, [...shown.querySelectorAll('[data-appearance]')].map((element) => element.getAttribute('data-appearance') ?? '')]);
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect(container.querySelector('[data-show]')?.innerHTML).toBe(expected);
+    const reference = render(<Md {...props} content={content} />);
+    expect(sameDom(container, reference.container)).toBe(true);
+  });
+
+  test('inline code in the attribute keeps the package default appearance, secondary, where the document\'s own is primary', () => {
+    const [, propsOf] = WAYS[0];
+    const props = { content, ...propsOf(() => el(MdCode, { content: 'x' })) } as MdProps;
+    for (const [renderName, renderDoc] of RENDERS) {
+      const { container, unmount } = render(renderDoc(props));
+      const shown = container.querySelector('[data-show] .font-mono[data-appearance]');
+      expect([renderName, shown?.textContent, shown?.getAttribute('data-appearance')]).toEqual([renderName, 'x', 'secondary']);
+      unmount();
+    }
   });
 });
