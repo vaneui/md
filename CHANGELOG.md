@@ -16,8 +16,9 @@ the release commit.
   `unicode-bidi: plaintext` on Code, which makes the code take the direction of its first letter
   and ignore its `dir="ltr"`. Inline code now sets `unicode-bidi: isolate` as an inline style next
   to `dir="ltr"`, which wins over that rule, so it reads left to right as 1.7.0 promised, also in
-  left-to-right text. A style the Markdown or a `transform` hook gives the code is kept. Code
-  blocks were not affected.
+  left-to-right text. A style map that a `transform` hook or a custom node gives the code is kept;
+  a `style` that is not a map, which made React throw and stopped the document from rendering, is
+  now dropped, as on code blocks. Code blocks were not affected.
 
 ## 1.7.0
 
