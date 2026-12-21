@@ -29,6 +29,25 @@ the release commit.
   block over the highlighter's background, so a background the map sets wins. A table header cell
   given a style map lost the column width the Markdown set (`{% width="40%" %}`): the width now
   stays unless the map sets one.
+- A style map with declarations React cannot apply no longer stops a document from rendering or
+  writes junk into it: the map's other declarations are kept, on every built-in renderer and on the
+  components of a `vaneui` fence (`style: {width: {toString: 1}}` in YAML) at every sanitize level
+  that lets `style` through. Before, an own `hasOwnProperty` key (`{% style={hasOwnProperty: 1} %}`
+  on an app's own node) made React's client render throw, and a key made of digits (`{0: "red"}`)
+  threw in a browser's client render and wrote `0:red` into the server markup. A declaration whose
+  value React cannot write made React throw on the server and in the client, so the whole document
+  failed to render, when it was an object such as `{toString: 1}` or a symbol, and was written as
+  junk when it was another object or a list (`[object Object]`, `red,blue`), a function (its source
+  code), NaN or Infinity (`NaNpx`, `Infinitypx`). Such declarations are now dropped with their keys;
+  a string, a finite number, a boolean, `null` and `undefined` are kept as React writes them. A map
+  without a prototype, which made React's client render throw, is kept as a copy, and the map given
+  is never changed.
+- A table header width that is not a string or a number no longer stops a document from rendering.
+  The default `th` node reads `width` as text, but a value of another type still reached the cell:
+  `| Head {% width={toString: 1} %} |` in plain Markdown made React throw, so the whole document
+  failed to render, with the default config and under `untrustedPreset` alike, and `{% width={a: 1} %}`
+  wrote `width:[object Object]` into the server markup. Such a width, from the Markdown or from a
+  `transform` hook (also NaN or Infinity), is now dropped; a string or a finite number is kept.
 
 ## 1.7.0
 

@@ -2,6 +2,7 @@ import React from "react";
 import { ComponentKeys } from "@vaneui/ui";
 import type { SanitizePolicy } from "./sanitize";
 import { MAX_SPEC_DEPTH, registeredComponent } from "./specComponent";
+import { styleMap } from "./styleMap";
 
 export interface ComponentSpec {
   component: string;
@@ -243,7 +244,10 @@ function relValue(value: unknown): unknown {
  * always-on floor, then the optional `policy` (see `SanitizePolicy`). Returns
  * a new object; `tag` comes back as a lower-case element name. `style` passes
  * only as a plain object and `className` only as text (a list is joined), since
- * React throws on any other `style` and the components split `className`.
+ * React throws on any other `style` and the components split `className`. A
+ * `style` comes back as a new map without the declarations React cannot set or
+ * write (`styleMap`): an own `hasOwnProperty` key, a name made of digits, and a
+ * value that is not a string, a finite number, a boolean, `null` or `undefined`.
  */
 export function sanitizeSpecProps(
   props: Record<string, unknown>,
@@ -263,7 +267,12 @@ export function sanitizeSpecProps(
     if (allowListMode && !isKnownProp(key, value, policy)) continue;
     const name = normalizeName(key);
     if (URL_PROPS.has(name) && !isSafeUrlValue(name, value, policy)) continue;
-    if (key === "style" && !isPlainObject(value)) continue;
+    if (key === "style") {
+      if (!isPlainObject(value)) continue;
+      const style = styleMap(value);
+      if (style !== undefined) safe.style = style;
+      continue;
+    }
     if (name === "rel") {
       const rel = relValue(value);
       if (rel !== undefined) safe[key] = rel;

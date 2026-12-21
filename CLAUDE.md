@@ -81,7 +81,7 @@ src/
 ├── include-blocks.ts        # BlockScanner: which lines are fenced code, read like Markdoc (internal to include.ts)
 ├── prism.tsx, shiki.tsx     # Highlight adapters (subpaths @vaneui/md/prism and @vaneui/md/shiki)
 ├── trimNewlines.ts          # trimTrailingNewlines, a linear-time trim for the highlight adapters (internal)
-├── styleMap.ts              # styleMap: every renderer keeps the `style` it is given only when it is a plain map (internal)
+├── styleMap.ts              # styleMap: the `style` a renderer or a fence component keeps: a copy of a plain map without keys or values React cannot write (internal)
 ├── setupTests.ts
 └── index.ts                 # Public barrel export
 ```
