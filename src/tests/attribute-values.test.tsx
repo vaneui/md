@@ -798,3 +798,164 @@ describe('a component theme a transform hook gives a built-in renderer', () => {
     unmount();
   });
 });
+
+// A transform hook can give a built-in renderer a `className`, a `class` (Markdoc's renderer passes a
+// truthy one on as `className`) and a `tag`. Every renderer's element is a `@vaneui/ui` component,
+// which splits its `className` into classes and renders its `tag` as the element: a number or a
+// boolean there reached the component as it was, which threw `className.split is not a function`
+// or "Element type is invalid", so the whole document rendered nothing. Such a value is dropped, and
+// the document renders as without it; so is any other `tag` that names no element (`null`,
+// `undefined`, an empty string), which made a renderer that writes its own tag before the hook's
+// (`MdParagraph`, `MdStrong`, `MdEm`, `MdS`, `MdText`) lose it. A map or a list was dropped already,
+// as plain data. A string `className` or `class` and a string or component `tag` keep working.
+
+/** Values of `className` or `class` that are no class names. */
+const NOT_CLASS_NAMES: ReadonlyArray<[string, unknown]> = [
+  ['a number', 1],
+  ['a negative number', -1],
+  ['zero', 0],
+  ['true', true],
+  ['false', false],
+  ['NaN (dropped before the change too)', NaN],
+  ['Infinity (dropped before the change too)', Infinity],
+  ['a map (dropped before the change too)', { a: 1 }],
+  ['a map whose own toString is a number (dropped before the change too)', { toString: 1 }],
+  ['a list (dropped before the change too)', ['hook-class']],
+  ['a list of numbers (dropped before the change too)', [1, 2]],
+  ['null', null],
+  ['undefined', undefined],
+];
+
+/** Values of `tag` that name no element. */
+const NOT_TAGS: ReadonlyArray<[string, unknown]> = [
+  ['a number', 1],
+  ['zero', 0],
+  ['true', true],
+  ['false', false],
+  ['NaN (dropped before the change too)', NaN],
+  ['a map (dropped before the change too)', { a: 1 }],
+  ['a list (dropped before the change too)', ['section']],
+  ['null', null],
+  ['undefined', undefined],
+  ['an empty string', ''],
+];
+
+/** Every built-in renderer that renders an element of its own. */
+const ELEMENT_RENDERERS = BUILT_IN_RENDERERS.filter((name) => !NO_ELEMENT.includes(name));
+
+/** A hook that adds `extraParagraph`, then gives the tags of the renderers named the attribute `attribute` (nothing when no value is passed). */
+const givenHook = (names: readonly string[], attribute: string, ...value: [unknown?]): MdTransform => (tree) => {
+  if (!Array.isArray(tree) && Markdoc.Tag.isTag(tree)) tree.children.push(extraParagraph());
+  visit(tree, (tag) => names.includes(tag.name), (tag) => {
+    if (value.length > 0) tag.attributes[attribute] = value[0];
+  });
+  return tree;
+};
+
+const NOT_GIVEN: ReadonlyArray<[attribute: string, values: ReadonlyArray<[string, unknown]>]> = [
+  ['className', NOT_CLASS_NAMES],
+  ['class', NOT_CLASS_NAMES],
+  ['tag', NOT_TAGS],
+];
+
+describe('a className, class or tag a transform hook gives a built-in renderer, that names no class or element', () => {
+  failOnConsoleError();
+
+  describe.each(NOT_GIVEN)('%s', (attribute, values) => {
+    describe.each(CLIENT_RENDERERS)('%s', (_name, renderMd) => {
+      test.each(values)('%s, on every built-in renderer: dropped; the document renders as without it', (_kind, value) => {
+        const expected = clientHtml(renderMd({ content: HOOK_DOCUMENT, transform: givenHook(ELEMENT_RENDERERS, attribute) }));
+        expect(clientHtml(renderMd({ content: HOOK_DOCUMENT, transform: givenHook(ELEMENT_RENDERERS, attribute, value) }))).toBe(expected);
+      });
+    });
+
+    describe.each([...SERVER_RENDERERS, ['the client <Md>', (props: MdProps) => <ClientMd {...props} />] as [string, (props: MdProps) => React.ReactElement]])(
+      'server markup of %s',
+      (_name, renderMd) => {
+        test.each(values)('%s, on every built-in renderer: dropped; the document renders as without it', (_kind, value) => {
+          const expected = serverHtml(renderMd({ content: HOOK_DOCUMENT, transform: givenHook(ELEMENT_RENDERERS, attribute) }));
+          expect(serverHtml(renderMd({ content: HOOK_DOCUMENT, transform: givenHook(ELEMENT_RENDERERS, attribute, value) }))).toBe(expected);
+        });
+      },
+    );
+
+    // Renderer by renderer, so each one is shown to drop it on its own.
+    test.each(ELEMENT_RENDERERS)(`%s alone, given ${attribute} 1 and ${attribute} true: dropped; the document renders as without it (client and server markup)`, (name) => {
+      for (const value of [1, true]) {
+        expect(clientHtml(<Md content={HOOK_DOCUMENT} transform={givenHook([name], attribute, value)} />)).toBe(
+          clientHtml(<Md content={HOOK_DOCUMENT} transform={givenHook([name], attribute)} />),
+        );
+        expect(serverHtml(<Md content={HOOK_DOCUMENT} transform={givenHook([name], attribute, value)} />)).toBe(
+          serverHtml(<Md content={HOOK_DOCUMENT} transform={givenHook([name], attribute)} />),
+        );
+      }
+    });
+  });
+
+  /** Whether two rendered documents are the same DOM, ids from `useId` aside, in any attribute order. */
+  const sameDom = (received: HTMLElement, expected: HTMLElement): boolean => {
+    const normalized = (root: HTMLElement) => {
+      const copy = root.cloneNode(true) as HTMLElement;
+      for (const element of [copy, ...copy.querySelectorAll('*')]) {
+        for (const attribute of [...element.attributes]) element.setAttribute(attribute.name, normalize(attribute.value));
+      }
+      return copy;
+    };
+    return normalized(received).isEqualNode(normalized(expected));
+  };
+
+  test.each([
+    ['className', 1],
+    ['class', true],
+    ['tag', 1],
+  ] as const)('MdStream, one character at a time, with %s %p on every renderer: every step renders as <Md> without it', (attribute, value) => {
+    const transform = givenHook(ELEMENT_RENDERERS, attribute, value);
+    const plain = givenHook(ELEMENT_RENDERERS, attribute);
+    const { container, rerender } = render(<MdStream content="" transform={transform} />);
+    const differing: number[] = [];
+    for (let end = 1; end <= HOOK_DOCUMENT.length; end += 1) {
+      act(() => rerender(<MdStream content={HOOK_DOCUMENT.slice(0, end)} transform={transform} />));
+      const reference = render(<Md content={HOOK_DOCUMENT.slice(0, end)} transform={plain} />);
+      if (!sameDom(container, reference.container)) differing.push(end);
+      reference.unmount();
+    }
+    expect(differing).toEqual([]);
+    expect(container.textContent).toContain('The end.');
+    expect(container.textContent).toContain('Last words.');
+  });
+});
+
+describe('controls: a string className or class and a string or component tag a transform hook gives keep working (passes before the change)', () => {
+  failOnConsoleError();
+
+  /** Elements of the hook document each renderer puts its class on. */
+  const CLASSED = ['h1', 'p', 'strong', 'em', 's', 'code', 'a', 'img', 'ul', 'ol', 'li', '[role="separator"]', 'table', 'thead', 'tbody', 'tr', 'th', 'td'];
+
+  test.each(['className', 'class'])('a string %s reaches the element of every renderer', (attribute) => {
+    for (const renderMd of CLIENT_RENDERERS.map(([, renderMd]) => renderMd)) {
+      const { container, unmount } = render(renderMd({ content: HOOK_DOCUMENT, transform: givenHook(ELEMENT_RENDERERS, attribute, 'hook-class') }));
+      expect(CLASSED.filter((selector) => !container.querySelector(`${selector}.hook-class`))).toEqual([]);
+      expect(container.textContent).toContain('Last words.');
+      unmount();
+    }
+  });
+
+  test('a string tag renders that element', () => {
+    const { container } = render(<Md content={HOOK_DOCUMENT} transform={givenHook(['MdParagraph'], 'tag', 'section')} />);
+    expect([...container.querySelectorAll('section')].some((section) => section.textContent?.includes('The end.'))).toBe(true);
+    expect([...container.querySelectorAll('p')].some((p) => p.textContent?.includes('The end.'))).toBe(false);
+  });
+
+  test('a component tag renders through that component', () => {
+    const Article = React.forwardRef<HTMLElement, React.HTMLAttributes<HTMLElement>>((props, ref) => <article ref={ref} data-hook-tag="" {...props} />);
+    Article.displayName = 'Article';
+    const Plain = (props: React.HTMLAttributes<HTMLElement>) => <aside data-hook-tag="" {...props} />;
+    for (const [component, element] of [[Article, 'article'], [Plain, 'aside']] as const) {
+      const { container, unmount } = render(<Md content={HOOK_DOCUMENT} transform={givenHook(['MdParagraph'], 'tag', component)} />);
+      const paragraph = [...container.querySelectorAll(`${element}[data-hook-tag]`)].find((el) => el.textContent?.includes('The end.'));
+      expect(paragraph).toBeTruthy();
+      expect(paragraph?.className).toMatch(/\bvane-text\b/);
+      unmount();
+    }
+  });
+});
