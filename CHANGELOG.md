@@ -27,6 +27,13 @@ the release commit.
   `toString` is not a function and linked other maps to `#[object Object]`. It now also counts an
   id that is a number (`{% id=12 %}`, `{% id=0 %}`) as the heading's own id, which repeats avoid,
   where it ignored it, or replaced 0 with a slug. A string or a finite number is written as before.
+  `Markdoc.validate` with the package's tags no longer throws on a partial tag whose `file` is such
+  a map (`{% partial file={toString: 1} /%}`, a list holding one, or a frontmatter variable that
+  holds one once the variables are resolved): it threw `Cannot convert object to primitive value`
+  instead of returning its errors, and named any other map or list as junk
+  (``Partial `[object Object]` not found``, ``Partial `1,2` not found``). A `file` that is not a
+  string, a number included, is now reported as an `attribute-type-invalid` error that names the
+  attribute and the value's type, never the value; an unknown name is reported as before.
 - A `vaneui` fence prop whose value cannot be turned into text no longer stops the document. At the
   floor (no sanitize policy) a prop such as `title: {toString: 1}` or `aria-label: [{toString: 1}]`
   reached the component, React threw on it, and the whole document rendered nothing. An `id` that

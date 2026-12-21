@@ -389,7 +389,7 @@ Errors render through `MdError`, a card styled by `rendererTheme.mdError`. Error
 
 `partial` and `include` never take children. `<Md>` parses `{% partial file="a.md" %}` as if it were written `{% partial file="a.md" /%}` and ignores closing `{% /partial %}` and `{% /include %}` tags, so neither tag can swallow the content after it. The rule applies only while these tags are the library's own: a `partial` or `include` tag you pass in `config.tags` or through a preset parses with Markdoc's normal rules.
 
-`Markdoc.validate(ast, { tags: defaultTagsConfig, partials })` reports a `file` that is not in `partials`, as Markdoc's built-in tag does.
+`Markdoc.validate(ast, { tags: defaultTagsConfig, partials })` reports a `file` that is not in `partials`, as Markdoc's built-in tag does, and a `file` that is not a string (`file={a: 1}`, a list, a number) as an `attribute-type-invalid` error naming its type, never its value.
 
 Presets can contribute `partials` as well. An explicit `config.partials` entry wins over a preset entry with the same name.
 
