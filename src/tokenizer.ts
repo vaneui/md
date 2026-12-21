@@ -148,38 +148,105 @@ export const VALUE_DEPTH_MESSAGE = `Values nested more than ${MAX_VALUE_DEPTH} l
 const OPEN = "{%";
 const CLOSE = "%}";
 
+// Character codes the scans below compare.
+const QUOTE = 34; // "
+const BACKSLASH = 92; // \
+const PERCENT = 37; // %
+
+/** `[`, `{` or `(`: a list, a map or a function call opens. */
+const opensValue = (code: number) => code === 91 || code === 123 || code === 40;
+/** `]`, `}` or `)`: a list, a map or a function call closes. */
+const closesValue = (code: number) => code === 93 || code === 125 || code === 41;
+
 /**
  * Where the tag that opens at `start` ends (the index of its `%}`, as Markdoc's
- * `findTagEnd` finds it: `%}` outside a `"` string) and how deep its lists
- * (`[`), maps (`{`) and function calls (`(`) nest outside strings. `end` is
- * null for a tag that never ends. Linear in the tag's length.
+ * `findTagEnd` finds it: the first `%}` outside a `"` string, a backslash in a
+ * string escaping the character after it) and whether its lists (`[`), maps
+ * (`{`) and function calls (`(`) nest more than `MAX_VALUE_DEPTH` deep outside
+ * strings. `end` is null, and `deep` false, for a tag that never ends.
+ *
+ * A tag with no `%}` after its opener is found to never end by one native
+ * search, without a step per character: an opener left unclosed in a long
+ * document is looked at once per rule that meets it, and the guards decline
+ * it before Markdoc scans it again. Otherwise linear in the tag's length.
  */
-function scanTag(source: string, start: number): { end: number | null; depth: number } {
+function scanTag(source: string, start: number): { end: number | null; deep: boolean } {
+  if (source.indexOf(CLOSE, start) < 0) return { end: null, deep: false };
   let depth = 0;
   let deepest = 0;
   let inString = false;
   let escaped = false;
   for (let pos = start; pos < source.length; pos++) {
-    const char = source[pos];
+    const code = source.charCodeAt(pos);
     if (inString) {
       if (escaped) escaped = false;
-      else if (char === "\\") escaped = true;
-      else if (char === '"') inString = false;
+      else if (code === BACKSLASH) escaped = true;
+      else if (code === QUOTE) inString = false;
       continue;
     }
-    if (char === '"') inString = true;
-    else if (source.startsWith(CLOSE, pos)) return { end: pos, depth: deepest };
+    if (code === QUOTE) inString = true;
+    else if (code === PERCENT && source.startsWith(CLOSE, pos)) return { end: pos, deep: deepest > MAX_VALUE_DEPTH };
     else if (pos < start + OPEN.length) continue;
-    else if (char === "[" || char === "{" || char === "(") deepest = Math.max(deepest, ++depth);
-    else if ((char === "]" || char === "}" || char === ")") && depth > 0) depth -= 1;
+    else if (opensValue(code)) deepest = Math.max(deepest, ++depth);
+    else if (closesValue(code) && depth > 0) depth -= 1;
   }
-  return { end: null, depth: deepest };
+  return { end: null, deep: false };
 }
 
-/** How deep the lists, maps and function calls in a tag's inner text nest. */
-function depthOf(inner: string): number {
-  // A `%}` cannot occur in the inner text outside a string, so the scan runs to its end.
-  return scanTag(`${OPEN}${inner}`, 0).depth;
+/**
+ * Whether the lists, maps and function calls in `source` from `from` to `to`
+ * (a tag's inner text, which holds no `%}` outside a string) nest more than
+ * `MAX_VALUE_DEPTH` deep outside strings.
+ */
+function nestsTooDeep(source: string, from: number, to: number): boolean {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let pos = from; pos < to; pos++) {
+    const code = source.charCodeAt(pos);
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (code === BACKSLASH) escaped = true;
+      else if (code === QUOTE) inString = false;
+      continue;
+    }
+    if (code === QUOTE) inString = true;
+    else if (opensValue(code)) {
+      if (++depth > MAX_VALUE_DEPTH) return true;
+    } else if (closesValue(code) && depth > 0) depth -= 1;
+  }
+  return false;
+}
+
+/**
+ * Where the tag that opens at each of `openers` (positions of `{%` in
+ * `source`, ascending) ends, as Markdoc's `findTagEnd` finds it from there, or
+ * null. One pass from the end of `source` carries where a scan would stop
+ * from each state it can be in at a position (outside a string, inside one,
+ * just after a backslash inside one), so the cost is linear in `source`
+ * however many openers never close, where a scan from each opener would run to
+ * the end of the source once for each of them.
+ */
+function tagEnds(source: string, openers: readonly number[]): Array<number | null> {
+  const ends: Array<number | null> = new Array(openers.length).fill(null);
+  // Where a scan stops that is at the position after `pos` in each state, -1 for never; each step moves them to `pos`.
+  let normal = -1;
+  let string = -1;
+  let escape = -1;
+  let next = openers.length - 1;
+  for (let pos = source.length - 1; pos >= 0 && next >= 0; pos--) {
+    const code = source.charCodeAt(pos);
+    const fromNormal = code === QUOTE ? string : code === PERCENT && source.startsWith(CLOSE, pos) ? pos : normal;
+    const fromString = code === QUOTE ? normal : code === BACKSLASH ? escape : string;
+    escape = string;
+    string = fromString;
+    normal = fromNormal;
+    if (openers[next] === pos) {
+      ends[next] = normal < 0 ? null : normal;
+      next -= 1;
+    }
+  }
+  return ends;
 }
 
 /** The parts of the Markdown tokenizer's inline and block state the value guard writes to. */
@@ -236,8 +303,11 @@ const errorMeta = (location: unknown) => ({ error: { message: VALUE_DEPTH_MESSAG
  *
  * The depth is counted in the tag's text, outside strings, before anything
  * parses it, so a tag at most `MAX_VALUE_DEPTH` deep parses exactly as before.
- * As with the other guards, a tokenizer of another shape is returned
- * unguarded.
+ * Finding a tag's end costs no more than Markdoc's own search for it: an
+ * opener that never ends is declined here, as Markdoc's rule declines it after
+ * the same search, so Markdoc does not search a second time, and the ends of
+ * the tags in a fence's content come from one pass over it. As with the other
+ * guards, a tokenizer of another shape is returned unguarded.
  */
 export function guardValueNesting<T extends object>(tokenizer: T): T {
   const parser = (tokenizer as { parser?: { inline?: { ruler?: InlineRuler }; block?: { ruler?: BlockRuler }; core?: { ruler?: CoreRuler } } }).parser;
@@ -248,8 +318,11 @@ export function guardValueNesting<T extends object>(tokenizer: T): T {
       const tagRule = original as InlineRule;
       ruler.at(TAG_RULE, (state, silent) => {
         if (state.src.startsWith(OPEN, state.pos)) {
-          const { end, depth } = scanTag(state.src, state.pos);
-          if (end !== null && depth > MAX_VALUE_DEPTH) {
+          const { end, deep } = scanTag(state.src, state.pos);
+          // Markdoc's rule looks for the end from the same place, the same way, and declines a tag
+          // that never ends: decline it here, so an unclosed opener is not scanned a second time.
+          if (end === null) return false;
+          if (deep) {
             if (!silent) (state as ValueInlineState).push("error", "", 0).meta = errorMeta(null);
             state.pos = end + CLOSE.length;
             return true;
@@ -272,9 +345,11 @@ export function guardValueNesting<T extends object>(tokenizer: T): T {
         const state = blockState as ValueBlockState;
         const start = state.bMarks[startLine] + state.tShift[startLine];
         if (state.src.startsWith(OPEN, start)) {
-          const { end, depth } = scanTag(state.src, start);
+          const { end, deep } = scanTag(state.src, start);
+          // As in the inline rule: Markdoc's rule declines a tag that never ends, after the same scan.
+          if (end === null) return false;
           // Only where Markdoc reads the line as a block tag (asked without making a token).
-          if (end !== null && depth > MAX_VALUE_DEPTH && tagRule(state, startLine, endLine, true)) {
+          if (deep && tagRule(state, startLine, endLine, true)) {
             if (silent) return true;
             const lines = state.src.slice(start, end + CLOSE.length).split("\n").length;
             const token = state.push("error", "", 0);
@@ -326,8 +401,9 @@ function hideDeepFenceTags(token: FenceToken): Array<() => void> {
   if (typeof info === "string") {
     const at = info.indexOf(OPEN);
     if (at >= 0) {
+      // Markdoc reads the annotation up to its end, or to the end of the info when it has none.
       const { end } = scanTag(info, at);
-      if (depthOf(info.slice(at + OPEN.length, end ?? undefined)) > MAX_VALUE_DEPTH) {
+      if (nestsTooDeep(info, at + OPEN.length, end ?? info.length)) {
         token.info = info.slice(0, at);
         undo.push(() => {
           token.info = info;
@@ -337,19 +413,25 @@ function hideDeepFenceTags(token: FenceToken): Array<() => void> {
     }
   }
   const content = token.content;
-  if (typeof content !== "string" || !content.includes(OPEN)) return undo;
+  // Without a `%}` no tag in the content ends, and Markdoc reads none.
+  if (typeof content !== "string" || !content.includes(OPEN) || !content.includes(CLOSE)) return undo;
+  const openers: number[] = [];
+  for (let at = content.indexOf(OPEN); at >= 0; at = content.indexOf(OPEN, at + 1)) openers.push(at);
+  const ends = tagEnds(content, openers);
   const deep: Array<{ start: number; end: number }> = [];
-  // The tags Markdoc's `parseTags` finds in the content, found the same way.
-  for (let pos = 0; pos < content.length; pos++) {
-    if (!content.startsWith(OPEN, pos)) continue;
-    const { end, depth } = scanTag(content, pos);
+  // The tags Markdoc's `parseTags` finds in the content, found the same way: from an opener that
+  // never ends it goes on three characters later, from a tag after its `%}`.
+  let next = 0;
+  openers.forEach((start, index) => {
+    if (start < next) return;
+    const end = ends[index];
     if (end === null) {
-      pos += OPEN.length;
-      continue;
+      next = start + OPEN.length + 1;
+      return;
     }
-    if (depth > MAX_VALUE_DEPTH) deep.push({ start: pos, end });
-    pos = end + CLOSE.length - 1;
-  }
+    if (nestsTooDeep(content, start + OPEN.length, end)) deep.push({ start, end });
+    next = end + CLOSE.length;
+  });
   if (deep.length === 0) return undo;
   let blanked = "";
   let from = 0;
@@ -362,8 +444,9 @@ function hideDeepFenceTags(token: FenceToken): Array<() => void> {
   undo.push(() => {
     token.content = content;
     if (!Array.isArray(token.children)) return;
+    const byStart = new Map(deep.map((tag) => [tag.start, tag]));
     for (const child of token.children as Array<{ type?: unknown; start?: unknown; end?: unknown; info?: unknown; meta?: unknown }>) {
-      const match = deep.find(({ start }) => start === child.start);
+      const match = byStart.get(child.start as number);
       if (!match || child.type !== "error") continue;
       child.info = content.slice(match.start, match.end + CLOSE.length);
       const location = (child.meta as { error?: { location?: unknown } } | undefined)?.error?.location ?? null;

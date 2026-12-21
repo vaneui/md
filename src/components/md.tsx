@@ -122,7 +122,11 @@ function refOf(element: ElementLike): unknown {
  * the whole document rendered nothing; the copy of an element with several children lost React's
  * record of them, which made React warn for keys. Here an element in an attribute value is created
  * again with its type, key and ref, its props walked the same way (a tag in them becomes an element)
- * and its children passed one by one. React's other objects (a component given as `tag`, a portal)
+ * and its children passed one by one (those React cannot render dropped, as `renderable` drops them).
+ * It is created with React's own `createElement`, not the document's, as Markdoc's copy was: only the
+ * elements Markdoc creates for a built-in renderer get `mdContext`, so a built-in renderer element an
+ * app puts in an attribute renders as it does on its own, with the package defaults, no highlighter
+ * and no fence parser, at any depth. React's other objects (a component given as `tag`, a portal)
  * are kept as they are, where Markdoc copied them too. Everything else follows Markdoc: a list renders
  * as a fragment, a tag as an element of the type its name names, and any other child is passed
  * through to `react.createElement`, which drops what React cannot render. And the walk stops at
@@ -156,7 +160,11 @@ function renderWith(tree: RenderableTreeNodes, react: ReactShape, components: Re
       : Array.isArray(children)
         ? children.map((child) => deepRender(child, depth + 1))
         : [deepRender(children, depth + 1)];
-    return react.createElement(element.type as React.ElementType, config, ...(rendered as React.ReactNode[]));
+    // React's own `createElement`, not the document's: the app made this element, so a built-in renderer
+    // gets no `mdContext` here (the document's theme, highlighter and fence parser) and renders as on its own.
+    const type = element.type;
+    const strict = builtInRenderers.has(type) || typeof type === "string" || type === React.Fragment;
+    return React.createElement(type as React.ElementType, config, ...(rendered.map((child) => renderable(child, strict)) as React.ReactNode[]));
   };
 
   // `depth` counts the lists around a child since the nearest tag: deeper than `MAX_RENDER_DEPTH` they render as nothing.

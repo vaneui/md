@@ -153,10 +153,9 @@ the release commit.
   (`JSON.parse(JSON.stringify(tree))`) or with a clone that drops prototypes (`structuredClone`, a
   spread of the root) now renders nothing. In 1.7.0 such a copy rendered like the tree, because
   Markdoc's renderer took any object with `$$mdtype: "Tag"` for a tag; tag-shaped data is now inert
-  (see Security), so the copy's tags are data, and before this entry the copied root made React
-  throw "Objects are not valid as a React child", which stopped the whole document. To keep the
-  tags, rebuild each one with `new Markdoc.Tag(name, attributes, children)`, or copy the tree with a
-  function that keeps each object's prototype. A hook result that is no tag, list, text or number
+  (see Security), so the copy's tags are data. To keep the tags, rebuild each one with
+  `new Markdoc.Tag(name, attributes, children)`, or copy the tree with a function that keeps each
+  object's prototype. A hook result that is no tag, list, text or number
   (a map such as `{}`, a class instance) renders as nothing too, through `<Md>`, the client `Md`
   and `MdStream`.
 - `chartFenceProps` lists `xFormat`, a `ScatterChart`'s number format for its x axis, which is now
@@ -213,7 +212,18 @@ the release commit.
   into the render tree, so a client render overflowed the stack and the whole document rendered
   nothing, and the copy of an element with several children made React warn about keys, in 1.7.0
   too. The element is now created again with its type, key and ref, and a tag among its props or
-  children still renders as an element.
+  children still renders as an element. A built-in renderer's element there (`MdCode`,
+  `MdBlockquote`, `MdFence`, also nested in another element) renders as it does on its own, as in
+  1.7.0: with the package defaults, no highlighter and no fence parser, while the document's
+  `rendererTheme`, `highlight` and fence parser reach the nodes Markdoc renders.
+- Tag openers that never close cost less to parse. Markdoc looks for the `%}` of each `{%` up to
+  the end of the source, so a document with thousands of openers that never close took time that
+  grows with the square of its length: 20,000 lines that each open a tag (`{% a1`) took about as
+  long as `Markdoc.parse` on them, over ten seconds, in `<Md>`, `MdStream` and `splitBlocks`, and
+  20,000 such openers in one paragraph several seconds, in 1.7.0 too. An opener with no `%}` after
+  it is now declined after one search, before Markdoc scans it, which takes those documents about
+  a sixth and a fifth of the time `Markdoc.parse` takes. A code block holding such openers costs
+  what Markdoc's own scan of its content costs, as before.
 
 ## 1.7.0
 
