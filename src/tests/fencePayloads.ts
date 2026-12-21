@@ -126,3 +126,154 @@ export const TEXTLESS_PROP_PAYLOADS: readonly TextlessPropPayload[] = [
     without: 'Col:\n  - Text:\n      text: one\n  - Text: two',
   },
 ];
+
+/**
+ * Fence prop values that are no React node: a map (React throws "Objects are not valid as a React
+ * child" on one, an empty one too), and a list holding one at any depth. Most of them can be text,
+ * so the floor passes them, and a component that renders such a prop as content stopped the whole
+ * document. A map whose own `toString` is not a function is in the list too: the floor drops it
+ * already (1.7.0 did not).
+ */
+export const NODELESS_VALUES: ReadonlyArray<[kind: string, yaml: string]> = [
+  ['a plain map', '{a: 1}'],
+  ['an empty map', '{}'],
+  ['a list holding a map', '[{a: 1}]'],
+  ['a list holding a list holding a map', '[[{a: 1}]]'],
+  ['a map whose own toString is a number', '{toString: 1}'],
+];
+
+/**
+ * Props a default registry component renders as content, not only as an attribute: `ListItem`
+ * draws its `icon` in front of the text, and `Blockquote` writes its `cite` under the quote (and as
+ * the `cite` attribute). Holding a value of `NODELESS_VALUES`, each prop is dropped, and the
+ * component and the document render as without it. The other 34 components of `defaultRegistry`
+ * render no prop as content: each was rendered with every prop name of the `@vaneui/ui` types and
+ * those values, and only these two threw (and `theme`, below).
+ */
+export const CHILD_PROP_PAYLOADS: readonly TextlessPropPayload[] = [
+  {
+    name: 'icon on a ListItem',
+    yaml: (v) => `List:\n  - ListItem:\n      icon: ${v}\n      text: item`,
+    without: 'List:\n  - ListItem:\n      text: item',
+  },
+  {
+    name: 'icon on a ListItem, next to a sibling with a text icon',
+    yaml: (v) => `List:\n  - ListItem:\n      icon: ${v}\n      text: first\n  - ListItem:\n      icon: "+"\n      text: second`,
+    without: 'List:\n  - ListItem:\n      text: first\n  - ListItem:\n      icon: "+"\n      text: second',
+  },
+  {
+    name: 'icon on a ListItem in the verbose form',
+    yaml: (v) => `component: List\nchildren:\n  - component: ListItem\n    icon: ${v}\n    text: item`,
+    without: 'component: List\nchildren:\n  - component: ListItem\n    text: item',
+  },
+  {
+    name: 'icon on a ListItem in a Card',
+    yaml: (v) => `Card:\n  - Title: Steps\n  - List:\n      - ListItem:\n          icon: ${v}\n          text: item`,
+    without: 'Card:\n  - Title: Steps\n  - List:\n      - ListItem:\n          text: item',
+  },
+  { name: 'cite on a Blockquote', yaml: (v) => `Blockquote:\n  cite: ${v}\n  text: quote`, without: 'Blockquote:\n  text: quote' },
+  {
+    name: 'cite on a Blockquote in a Col, next to a sibling',
+    yaml: (v) => `Col:\n  - Blockquote:\n      cite: ${v}\n      text: quote\n  - Text: next`,
+    without: 'Col:\n  - Blockquote:\n      text: quote\n  - Text: next',
+  },
+];
+
+/**
+ * Values of a fence prop named `theme`. Every `@vaneui/ui` component spreads its props over the
+ * theme it renders with, so a `theme` prop replaced it, and the component called a method on the
+ * value: `theme: dark`, `theme: 1`, `theme: null` or a map made it throw
+ * (`theme.getComponentConfig is not a function`), on all 36 components of `defaultRegistry`, and the
+ * whole document rendered nothing. YAML can hold no theme object, so on those components such a prop
+ * is dropped, whatever its value.
+ */
+export const THEME_VALUES: ReadonlyArray<[kind: string, yaml: string]> = [
+  ['a string', 'dark'],
+  ['a number', '1'],
+  ['true', 'true'],
+  ['null', 'null'],
+  ['a map', '{a: 1}'],
+  ['a list', '[a, b]'],
+];
+
+/**
+ * Values a chart's label cell can hold that are not text. A chart writes the cell of its label
+ * column (the `x` column of the x/y charts, `label` and `group` of a ScatterChart, `y` of a Heatmap)
+ * with `String(cell)`: a map whose own `toString` is not a function, or a list holding one, threw
+ * "Cannot convert object to primitive value", and the whole document rendered nothing, at the floor
+ * and with `chartFenceProps` under the strict policy alike; any other map was written as an
+ * `[object Object]` axis label, legend entry and table row, a list as its items joined by commas.
+ * Such a cell counts as missing, as if the row had no value in that column.
+ */
+export const NOT_TEXT_CELL_VALUES: ReadonlyArray<[kind: string, yaml: string]> = [
+  ['a map whose own toString is a number', '{toString: 1}'],
+  ['a map whose own toString is null', '{toString: null}'],
+  ['a list holding such a map', '[{toString: 1}]'],
+  ['a plain map', '{a: 1}'],
+  ['an empty map', '{}'],
+  ['a list', '[1, 2]'],
+  ['a list holding a plain map', '[{a: 1}]'],
+];
+
+/** A chart fence whose first row's label cell holds a value, and the same fence without that cell. */
+export interface ChartCellPayload {
+  name: string;
+  /** The fence's YAML with the first row's label cell holding the value written `value`. */
+  yaml: (value: string) => string;
+  /** The same YAML with that cell left out: what the fence renders once the cell counts as missing. */
+  without: string;
+  /** The labels of the other rows, which still show. */
+  labels: readonly string[];
+}
+
+const rows = (indent: string, lines: readonly string[]): string => lines.map((line) => `${indent}  - ${line}`).join('\n');
+
+/** An x/y chart whose `x` column holds month names. */
+const cartesianCell = (chart: string, extra = ''): ChartCellPayload => ({
+  name: `the x column of a ${chart}`,
+  yaml: (v) => `${chart}:\n  x: month\n${extra}  data:\n${rows('  ', [`{month: ${v}, web: 3, mobile: 1}`, '{month: Feb, web: 5, mobile: 2}', '{month: Mar, web: 4, mobile: 6}'])}`,
+  without: `${chart}:\n  x: month\n${extra}  data:\n${rows('  ', ['{web: 3, mobile: 1}', '{month: Feb, web: 5, mobile: 2}', '{month: Mar, web: 4, mobile: 6}'])}`,
+  labels: ['Feb', 'Mar'],
+});
+
+/**
+ * Every label column a chart of `chartsRegistry` writes with `String(cell)`. The other text a chart
+ * writes comes from props the entry already checks (series, bar, line and column labels, item labels,
+ * notes, reference labels, `strings`, `format`): `ALREADY_CHECKED_PAYLOADS` in chart-cell-values.test.tsx.
+ */
+export const CHART_CELL_PAYLOADS: readonly ChartCellPayload[] = [
+  cartesianCell('BarChart'),
+  cartesianCell('LineChart'),
+  cartesianCell('AreaChart'),
+  cartesianCell('ComboChart', '  bars: [web]\n  lines: [mobile]\n'),
+  {
+    name: 'the x column of a LineChart on a time axis',
+    yaml: (v) => `LineChart:\n  x: day\n  timeAxis: true\n  data:\n${rows('  ', [`{day: ${v}, visits: 3}`, '{day: "2026-03-03", visits: 5}', '{day: "2026-03-04", visits: 4}'])}`,
+    without: `LineChart:\n  x: day\n  timeAxis: true\n  data:\n${rows('  ', ['{visits: 3}', '{day: "2026-03-03", visits: 5}', '{day: "2026-03-04", visits: 4}'])}`,
+    labels: ['2026-03-03', '2026-03-04'],
+  },
+  {
+    name: 'the label column of a ScatterChart',
+    yaml: (v) => `ScatterChart:\n  x: income\n  y: rent\n  label: city\n  data:\n${rows('  ', [`{city: ${v}, income: 21, rent: 1100}`, '{city: Porto, income: 18, rent: 850}'])}`,
+    without: `ScatterChart:\n  x: income\n  y: rent\n  label: city\n  data:\n${rows('  ', ['{income: 21, rent: 1100}', '{city: Porto, income: 18, rent: 850}'])}`,
+    labels: ['Porto'],
+  },
+  {
+    name: 'the group column of a ScatterChart',
+    yaml: (v) => `ScatterChart:\n  x: income\n  y: rent\n  group: region\n  data:\n${rows('  ', [`{region: ${v}, income: 21, rent: 1100}`, '{region: North, income: 18, rent: 850}', '{region: South, income: 30, rent: 1400}'])}`,
+    without: `ScatterChart:\n  x: income\n  y: rent\n  group: region\n  data:\n${rows('  ', ['{income: 21, rent: 1100}', '{region: North, income: 18, rent: 850}', '{region: South, income: 30, rent: 1400}'])}`,
+    labels: ['North', 'South'],
+  },
+  {
+    name: 'the y column of a Heatmap',
+    yaml: (v) => `Heatmap:\n  y: day\n  data:\n${rows('  ', [`{day: ${v}, morning: 3, evening: 8}`, '{day: Tue, morning: 5, evening: 2}'])}`,
+    without: `Heatmap:\n  y: day\n  data:\n${rows('  ', ['{morning: 3, evening: 8}', '{day: Tue, morning: 5, evening: 2}'])}`,
+    labels: ['Tue'],
+  },
+  {
+    name: 'the x column of a BarChart in a Card, next to a Title',
+    yaml: (v) => `Card:\n  - Title: Revenue\n  - BarChart:\n      x: month\n      data:\n${rows('      ', [`{month: ${v}, web: 3}`, '{month: Feb, web: 5}'])}`,
+    without: `Card:\n  - Title: Revenue\n  - BarChart:\n      x: month\n      data:\n${rows('      ', ['{web: 3}', '{month: Feb, web: 5}'])}`,
+    labels: ['Feb'],
+  },
+];

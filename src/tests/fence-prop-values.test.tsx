@@ -13,7 +13,15 @@ import { untrustedPreset } from '../preset';
 import { strictSanitizePolicy } from '../sanitize';
 import { renderSpec, sanitizeSpecProps, type ComponentRegistry } from '../spec';
 import type { MdProps } from '../types';
-import { fence, TEXTLESS_PROP_PAYLOADS, TEXTLESS_VALUES, type TextlessPropPayload } from './fencePayloads';
+import {
+  CHILD_PROP_PAYLOADS,
+  fence,
+  NODELESS_VALUES,
+  TEXTLESS_PROP_PAYLOADS,
+  TEXTLESS_VALUES,
+  THEME_VALUES,
+  type TextlessPropPayload,
+} from './fencePayloads';
 
 // A `vaneui` fence's props come from YAML, and at the floor (no sanitize policy) every prop the
 // floor does not drop reaches the component, because an app's own registry components take props
@@ -364,5 +372,191 @@ describe('MdStream, a vaneui fence streamed one character at a time, with props 
     expect(errors).toEqual([]);
     sameDom(container, clientDom(<Md {...props} content={content} />));
     sameDom(container, clientDom(<Md {...props} content={streamedDocument()} />));
+  });
+});
+
+// A prop a component renders as content, not only as an attribute: `ListItem` draws its `icon` in
+// front of the item's text, and `Blockquote` writes its `cite` under the quote. At the floor a map
+// passes (it can be text), and React threw "Objects are not valid as a React child" on it, so the
+// whole document rendered nothing; a list holding a map, at any depth, too. The untrusted level
+// drops both props already (they are no known props). Such a value is dropped: the item keeps its
+// text and its list marker, the quote its text, and the rest of the document renders.
+
+const CHILD_CASES = CHILD_PROP_PAYLOADS.flatMap((payload) =>
+  NODELESS_VALUES.map(([kind, value]) => [payload.name, kind, payload, value] as const),
+);
+
+/** The text each payload's component keeps once the prop is dropped. */
+const keptText = (payload: TextlessPropPayload): string[] => (payload.name.startsWith('cite') ? ['quote'] : ['item', 'first', 'second'].filter((text) => payload.without.includes(text)));
+
+describe.each(LEVELS)('a vaneui fence prop a component renders as content, holding a value that is no React node, at %s', (_level, levelProps) => {
+  failOnConsoleError();
+
+  describe.each(CLIENT_RENDERERS)('%s', (_name, renderMd) => {
+    test.each(CHILD_CASES)('%s, holding %s: dropped; the component keeps its text and the document renders as without it', (_name, _kind, payload, value) => {
+      const expected = clientHtml(renderMd({ ...base, ...levelProps, content: documentWith(payload.without) }));
+      const received = clientHtml(renderMd({ ...base, ...levelProps, content: documentWith(payload.yaml(value)) }));
+      for (const text of keptText(payload)) expect(received).toContain(text);
+      expect(received).toBe(expected);
+    });
+  });
+
+  describe.each(SERVER_RENDERERS)('server markup of %s', (_name, renderMd) => {
+    test.each(CHILD_CASES)('%s, holding %s: dropped; the component keeps its text and the document renders as without it', (_name, _kind, payload, value) => {
+      const expected = serverHtml(renderMd({ ...base, ...levelProps, content: documentWith(payload.without) }));
+      expect(serverHtml(renderMd({ ...base, ...levelProps, content: documentWith(payload.yaml(value)) }))).toBe(expected);
+    });
+  });
+});
+
+describe('controls at the floor: an icon and a cite that are text render as before (passes before the change)', () => {
+  failOnConsoleError();
+
+  test('a text icon is drawn in front of the item text, in place of the list marker (client and server markup)', () => {
+    const yaml = 'List:\n  - ListItem:\n      icon: "→"\n      text: item\n  - ListItem:\n      icon: 3\n      text: other';
+    const check = (root: ParentNode) => {
+      const items = [...root.querySelectorAll('li')];
+      expect(items.map((item) => item.textContent)).toEqual(['→item', '3other']);
+      expect(items.map((item) => item.getAttribute('data-has-icon'))).toEqual(['true', 'true']);
+    };
+    check(render(<Md {...base} content={documentWith(yaml)} />).container);
+    const host = document.createElement('div');
+    host.innerHTML = serverHtml(<Md {...base} content={documentWith(yaml)} />);
+    check(host);
+  });
+
+  test('a text cite is written under the quote and as its cite attribute (client and server markup)', () => {
+    const yaml = 'Blockquote:\n  cite: Ada Lovelace\n  text: quote';
+    const check = (root: ParentNode) => {
+      const quote = root.querySelector('blockquote') as HTMLElement;
+      expect(quote).toHaveAttribute('cite', 'Ada Lovelace');
+      expect(quote.textContent).toBe('quoteAda Lovelace');
+    };
+    check(render(<Md {...base} content={documentWith(yaml)} />).container);
+    const host = document.createElement('div');
+    host.innerHTML = serverHtml(<Md {...base} content={documentWith(yaml)} />);
+    check(host);
+  });
+});
+
+describe('sanitizeSpecProps and renderSpec at the floor, with a ListItem icon that is no React node', () => {
+  failOnConsoleError();
+
+  test.each(NODELESS_VALUES.map(([kind, yaml]) => [kind, parse(yaml)] as const))('renderSpec, icon holding %s: renders the item without it', (_kind, icon) => {
+    const spec = { component: 'List', children: [{ component: 'ListItem', icon, text: 'item' }] };
+    let html = '';
+    expect(() => {
+      html = renderToStaticMarkup(<>{renderSpec(spec, defaultRegistry)}</>);
+    }).not.toThrow();
+    expect(html).toBe(renderToStaticMarkup(<>{renderSpec({ component: 'List', children: [{ component: 'ListItem', text: 'item' }] }, defaultRegistry)}</>));
+  });
+});
+
+// Every `@vaneui/ui` component spreads its props over the theme it renders with. A fence prop named
+// `theme` replaced that theme, and the component called a method on it: any value YAML can hold
+// (`theme: dark`, `theme: 1`, `theme: null`, a map, a list) threw `theme.getComponentConfig is not a
+// function`, on each of the 36 components of `defaultRegistry`, and the whole document rendered
+// nothing. On those components such a prop is dropped. An app's own registry component, which may
+// take a `theme` prop of its own, still gets it as given.
+
+describe.each(LEVELS)('a vaneui fence prop named theme on a component of defaultRegistry, at %s', (_level, levelProps) => {
+  failOnConsoleError();
+
+  const THEME_CASES = Object.keys(defaultRegistry).flatMap((component) =>
+    THEME_VALUES.map(([kind, value]) => [component, kind, value] as const),
+  );
+
+  test.each(THEME_CASES)('%s, holding %s: dropped; renders as without it (client and server markup)', (component, _kind, value) => {
+    const props = { ...base, ...levelProps };
+    const yaml = `${component}:\n  theme: ${value}\n  text: hi`;
+    const without = `${component}:\n  text: hi`;
+    expect(clientHtml(<Md {...props} content={documentWith(yaml)} />)).toBe(clientHtml(<Md {...props} content={documentWith(without)} />));
+    expect(serverHtml(<Md {...props} content={documentWith(yaml)} />)).toBe(serverHtml(<Md {...props} content={documentWith(without)} />));
+  });
+
+  const NESTED = {
+    yaml: (value: string) => `Card:\n  - Title: Plans\n  - Text:\n      theme: ${value}\n      text: hi\n  - Text: next`,
+    without: 'Card:\n  - Title: Plans\n  - Text:\n      text: hi\n  - Text: next',
+  };
+
+  describe.each(CLIENT_RENDERERS)('%s', (_name, renderMd) => {
+    test.each(THEME_VALUES)('on a Text in a Card, next to a sibling, holding %s: dropped; renders as without it', (_kind, value) => {
+      expect(clientHtml(renderMd({ ...base, ...levelProps, content: documentWith(NESTED.yaml(value)) }))).toBe(
+        clientHtml(renderMd({ ...base, ...levelProps, content: documentWith(NESTED.without) })),
+      );
+    });
+  });
+
+  describe.each(SERVER_RENDERERS)('server markup of %s', (_name, renderMd) => {
+    test.each(THEME_VALUES)('on a Text in a Card, next to a sibling, holding %s: dropped; renders as without it', (_kind, value) => {
+      expect(serverHtml(renderMd({ ...base, ...levelProps, content: documentWith(NESTED.yaml(value)) }))).toBe(
+        serverHtml(renderMd({ ...base, ...levelProps, content: documentWith(NESTED.without) })),
+      );
+    });
+  });
+
+  test('in the verbose form: dropped; renders as without it', () => {
+    const props = { ...base, ...levelProps };
+    expect(serverHtml(<Md {...props} content={documentWith('component: Badge\ntheme: dark\ntext: Live')} />)).toBe(
+      serverHtml(<Md {...props} content={documentWith('component: Badge\ntext: Live')} />),
+    );
+  });
+});
+
+describe('controls at the floor: a theme prop of an app component, and look-alike names (passes before the change)', () => {
+  failOnConsoleError();
+
+  test("an app's own registry component still gets its theme prop as given", () => {
+    const seen: Record<string, unknown>[] = [];
+    const Embed = (props: Record<string, unknown>) => {
+      seen.push(props);
+      return <div data-testid="embed" />;
+    };
+    const yaml = 'Embed:\n  theme: dark\n  children: Body';
+    for (const html of [
+      clientHtml(<Md {...base} components={{ ...defaultRegistry, Embed }} content={documentWith(yaml)} />),
+      serverHtml(<Md {...base} components={{ ...defaultRegistry, Embed }} content={documentWith(yaml)} />),
+    ]) {
+      expect(html).toContain('data-testid="embed"');
+    }
+    expect(seen.length).toBeGreaterThan(0);
+    for (const props of seen) expect(props).toMatchObject({ theme: 'dark', children: 'Body' });
+  });
+
+  test('a data-theme attribute on a component is written as before (client and server markup)', () => {
+    const yaml = 'Card:\n  data-theme: dark\n  children:\n    - Text: hi';
+    expect(clientHtml(<Md {...base} content={documentWith(yaml)} />)).toContain('data-theme="dark"');
+    expect(serverHtml(<Md {...base} content={documentWith(yaml)} />)).toContain('data-theme="dark"');
+  });
+});
+
+/** Every child-prop payload's fence, each holding `value`, then a Card whose Text has a `theme` prop. */
+const childStreamDocument = (value?: string): string =>
+  [
+    'Before.',
+    ...CHILD_PROP_PAYLOADS.flatMap((payload) => [fence(value === undefined ? payload.without : payload.yaml(value)), `After ${payload.name}.`]),
+    fence(value === undefined ? 'Card:\n  - Text:\n      text: hi' : 'Card:\n  - Text:\n      theme: dark\n      text: hi'),
+    'After the fence.',
+  ].join('\n\n');
+
+describe('MdStream, a vaneui fence streamed one character at a time, with an icon, a cite or a theme that is no React node', () => {
+  failOnConsoleError();
+
+  test.each([
+    ['parseYamlFrontmatter', NODELESS_VALUES[0][0], parseYamlFrontmatter, NODELESS_VALUES[0][1]],
+    ['a parser that returns the YAML value as it is', NODELESS_VALUES[0][0], rawParser, NODELESS_VALUES[0][1]],
+    ['a parser that returns the YAML value as it is', NODELESS_VALUES[2][0], rawParser, NODELESS_VALUES[2][1]],
+  ] as const)('with %s, holding %s: no step throws or shows an error, and it ends equal to <Md> and to the fences without those props', (_parser, _kind, parseFrontmatter, value) => {
+    const props = { ...base, parseFrontmatter };
+    const content = childStreamDocument(value);
+    const { container, rerender } = render(<MdStream {...props} content="" />);
+    const errors: Array<[number, string]> = [];
+    for (let end = 1; end <= content.length; end++) {
+      act(() => rerender(<MdStream {...props} content={content.slice(0, end)} />));
+      if (ERROR_TEXT.test(container.textContent ?? '')) errors.push([end, JSON.stringify(content.slice(0, end).split('\n').pop())]);
+    }
+    expect(errors).toEqual([]);
+    sameDom(container, clientDom(<Md {...props} content={content} />));
+    sameDom(container, clientDom(<Md {...props} content={childStreamDocument()} />));
   });
 });
