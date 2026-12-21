@@ -2,6 +2,7 @@ import React from 'react';
 import { render } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { Md } from '../../components/md';
+import { alignClass } from '../textAlign';
 
 describe('MdText Component', () => {
   test('renders plain text content', () => {
@@ -14,7 +15,17 @@ describe('MdText Component', () => {
     expect(paragraph).toHaveClass('p-0', 'm-0', 'w-fit');
     // Text defaults to `inherit` appearance → font-size cascades from parent
     expect(paragraph).toHaveClass('text-(length:--fs)');
-    expect(paragraph).toHaveClass('font-sans', 'text-left');
+    expect(paragraph).toHaveClass('font-sans');
+  });
+
+  test('a paragraph starts at the reading-direction start, not at a physical left', () => {
+    const start = alignClass('textStart');
+    const left = alignClass('textLeft');
+    expect(start).not.toBe(left);
+    const { container } = render(<Md content="Simple text content" />);
+    const paragraph = container.querySelector('p');
+    expect(paragraph).toHaveClass(start);
+    expect(paragraph).not.toHaveClass(left);
   });
 
   test('renders text with inline formatting', () => {
