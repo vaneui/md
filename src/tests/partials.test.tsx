@@ -1,6 +1,7 @@
 import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { render, screen } from '@testing-library/react';
-import Markdoc, { Tag, type Config, type Node } from '@markdoc/markdoc';
+import Markdoc, { Tag, type Config, type Node, type ValidateError } from '@markdoc/markdoc';
 import { Md } from '../components/md';
 import { MdStream } from '../stream';
 import { createMd } from '../createMd';
@@ -8,6 +9,7 @@ import { mergePresets } from '../preset';
 import { headingAnchors } from '../transform';
 import { defaultNodesConfig, defaultTagsConfig } from '../config/default-config';
 import { parseMarkdown, preparePartials } from '../tags';
+import { parseYamlFrontmatter } from '../yaml';
 import type { MdConfig } from '../types';
 
 /** All error renderings (block card or inline span) that carry the "Error:" label. */
@@ -304,6 +306,171 @@ describe('partials: validation', () => {
   it('does not treat Object.prototype names as known partials', () => {
     const ast = Markdoc.parse('{% partial file="toString" /%}');
     expect(Markdoc.validate(ast, { tags: defaultTagsConfig, partials: {} })).toHaveLength(1);
+  });
+});
+
+// `Markdoc.validate` runs the partial tag's `file` type (`PartialFile` in src/tags.ts) on the
+// attribute as the Markdown writes it, and Markdoc passes any value there: `{% partial
+// file={toString: 1} /%}`, or, once the variables are resolved, a frontmatter variable that holds a
+// YAML map. The type built its message with `String(file)`, so a map whose own `toString` is not a
+// function, or a list holding one, made `Markdoc.validate` throw "Cannot convert object to
+// primitive value" instead of reporting the tag, and any other map or list was named as junk
+// ("Partial `[object Object]` not found", "Partial `1,2` not found"). Validating such a document
+// returns the partial's own error, which names no junk.
+
+/** File attribute values that are not text, as the Markdown writes them and as YAML reads them. */
+const FILE_VALUES: ReadonlyArray<[kind: string, value: string]> = [
+  ['a map whose own toString is a number', '{toString: 1}'],
+  ['a map whose own toString is null', '{toString: null}'],
+  ['a list holding such a map', '[{toString: 1}]'],
+  ['a map', '{a: 1}'],
+  ['a list', '[1, 2]'],
+];
+
+/** Where a partial tag sits in the document. */
+const FILE_PLACES: ReadonlyArray<[place: string, markdown: (file: string) => string]> = [
+  ['on its own line', (file) => `{% partial file=${file} /%}`],
+  ['inline, in a paragraph', (file) => `Text {% partial file=${file} /%} here.`],
+  ['inline, in a heading', (file) => `# Heading {% partial file=${file} /%}`],
+  ['in a list item', (file) => `- Item {% partial file=${file} /%}`],
+  ['in a quote', (file) => `> {% partial file=${file} /%}`],
+];
+
+const PARSERS: ReadonlyArray<[name: string, parse: (source: string) => Node]> = [
+  ['parseMarkdown', (source) => parseMarkdown(source)],
+  ['Markdoc.parse', (source) => Markdoc.parse(source)],
+];
+
+/** The package's config, as a consumer validates with it. */
+const validationConfig = {
+  nodes: defaultNodesConfig,
+  tags: defaultTagsConfig,
+  partials: { 'known.md': 'Known' },
+} as Config;
+
+/** `Markdoc.validate`, which must return its errors and not throw. */
+const validated = (ast: Node, config: Config): ValidateError[] => {
+  let result: ValidateError[] = [];
+  expect(() => {
+    result = Markdoc.validate(ast, config);
+  }).not.toThrow();
+  return result;
+};
+
+/** Junk a value that is not text turns into when it is made text: `[object Object]`, a list's items joined by commas. */
+const JUNK = /\[object |`1,2`|"1,2"|'1,2'/;
+
+/**
+ * The errors on tags. The default nodes report attributes Markdoc gives them that they do not
+ * declare (`marker` on a list, `frontmatter` on the document), whatever the partial holds.
+ */
+const ofTags = (result: ValidateError[]): ValidateError[] => result.filter(({ type }) => type === 'tag');
+
+/** The partial's own error, and no other on a tag: one, an error, naming the attribute and no junk. */
+const expectPartialFileError = (result: ValidateError[]): void => {
+  const onTags = ofTags(result);
+  expect(onTags).toHaveLength(1);
+  const [{ error }] = onTags;
+  expect(error.level).toBe('error');
+  expect(['attribute-value-invalid', 'attribute-type-invalid']).toContain(error.id);
+  expect(typeof error.message).toBe('string');
+  expect(error.message).toMatch(/file/i);
+  expect(error.message).not.toMatch(JUNK);
+};
+
+describe('partials: validating a file attribute that is not text, with the package config', () => {
+  describe.each(PARSERS)('parsed with %s', (_parser, parse) => {
+    describe.each(FILE_PLACES)('%s', (_place, markdown) => {
+      test.each(FILE_VALUES)('%s: the partial error, naming no junk, and no exception', (_kind, value) => {
+        expectPartialFileError(validated(parse(markdown(value)), validationConfig));
+      });
+    });
+  });
+
+  test.each(FILE_VALUES)(
+    '%s, from a frontmatter variable, validated after the variables are resolved: the partial error, naming no junk',
+    (_kind, value) => {
+      const ast = parseMarkdown(['---', `f: ${value}`, '---', '', '{% partial file=$markdoc.frontmatter.f /%}'].join('\n'));
+      const frontmatter = parseYamlFrontmatter(String(ast.attributes.frontmatter));
+      expect(typeof frontmatter.f).toBe('object');
+      const config: Config = { ...validationConfig, variables: { markdoc: { frontmatter } } };
+      // As written, the attribute is the variable, which is defined.
+      expect(ofTags(validated(ast, config))).toEqual([]);
+      expectPartialFileError(validated(ast.resolve(config), config));
+    },
+  );
+
+  test('a known file and an unknown one still validate as before (passes before the change)', () => {
+    expect(validated(parseMarkdown('{% partial file="known.md" /%}'), validationConfig)).toEqual([]);
+    const [unknown] = validated(parseMarkdown('{% partial file="nope.md" /%}'), validationConfig);
+    expect(unknown.error).toMatchObject({ id: 'attribute-value-invalid', level: 'error' });
+    expect(unknown.error.message).toContain('nope.md');
+  });
+});
+
+// The same values when the document renders, and on the include fallback tag: the tags check the
+// type before they read the value, so they render an error in place and the rest of the document
+// (passes before the change).
+
+describe('partials: rendering a file attribute that is not text (passes before the change)', () => {
+  /** Fails the test on a `console.error`, which is how React reports a value it cannot write. */
+  let consoleError: jest.SpyInstance;
+  beforeEach(() => {
+    consoleError = jest.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+      throw new Error(`console.error: ${args.map(String).join(' ')}`);
+    });
+  });
+  afterEach(() => consoleError.mockRestore());
+
+  /** The partial tag as written, inline, and from a frontmatter variable; then a last paragraph. */
+  const documentWith = (value: string): string =>
+    [
+      '---',
+      `f: ${value}`,
+      '---',
+      '',
+      `{% partial file=${value} /%}`,
+      '',
+      `Text {% partial file=${value} /%} here.`,
+      '',
+      '{% partial file=$markdoc.frontmatter.f /%}',
+      '',
+      'After.',
+    ].join('\n');
+
+  test.each(FILE_VALUES)('%s: an error in place of each tag, naming no junk, then the rest of the document (<Md>, MdStream, server markup)', (_kind, value) => {
+    const props = { content: documentWith(value), parseFrontmatter: parseYamlFrontmatter };
+    for (const element of [<Md key="md" {...props} />, <MdStream key="stream" {...props} />]) {
+      const { container, unmount } = render(element);
+      const found = errors(container);
+      expect(found).toHaveLength(3);
+      for (const error of found) {
+        expect(error.textContent).toMatch(/partial/i);
+        expect(error.textContent).not.toMatch(JUNK);
+      }
+      expect(found[1].tagName).toBe('SPAN');
+      expect(container.textContent).toContain('After.');
+      unmount();
+      let html = '';
+      expect(() => {
+        html = renderToStaticMarkup(element);
+      }).not.toThrow();
+      expect(html).toContain('After.');
+      expect(html).not.toMatch(JUNK);
+    }
+  });
+
+  test.each(FILE_VALUES)('%s on the include fallback tag: validated without an exception, rendered as an unresolved include', (_kind, value) => {
+    const source = `{% include file=${value} /%}\n\n{% include ${value} /%}\n\nAfter.`;
+    for (const result of [validated(parseMarkdown(source), validationConfig), validated(Markdoc.parse(source), validationConfig)]) {
+      expect(result.length).toBeGreaterThan(0);
+      for (const { error } of result) expect(error.message).not.toMatch(JUNK);
+    }
+    const { container } = renderMd(source);
+    const found = errors(container);
+    expect(found).toHaveLength(2);
+    for (const error of found) expect(error).toHaveTextContent('Include tag was not resolved.');
+    expect(container.textContent).toContain('After.');
   });
 });
 

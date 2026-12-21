@@ -56,9 +56,8 @@ interface BlockProps {
 /** One top-level block of the document. Renders again only when its part of the transformed tree changed. */
 const Block = React.memo(
   function Block({ node, mdContext, components }: BlockProps) {
-    const rendered = renderTree(node, mdContext, components);
-    // `<Md>` drops plain data among the children of an element; a block that is plain data renders nothing too.
-    return isPlainData(rendered) ? null : rendered;
+    // A block React cannot render (plain data, a class instance) renders as nothing, as among the children of an element.
+    return renderTree(node, mdContext, components);
   },
   (previous, next) =>
     previous.mdContext === next.mdContext &&
@@ -78,7 +77,7 @@ function renderBlocks(
   // A document node without a renderer transforms to the list of its blocks.
   if (Array.isArray(tree)) return <>{tree.map(block)}</>;
   if (Markdoc.Tag.isTag(tree) && Array.isArray(tree.children)) {
-    // Markdoc's renderer passes children that are not tags through unchanged, so the
+    // The renderer passes children that are not tags through unchanged, as Markdoc's does, so the
     // wrapper element is created exactly as in `<Md>`, around the memoized blocks.
     const blocks = tree.children.map(block) as unknown as RenderableTreeNode[];
     return renderTree(new Markdoc.Tag(tree.name, tree.attributes, blocks), mdContext, components);

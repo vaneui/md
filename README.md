@@ -106,6 +106,8 @@ import { parseYamlFrontmatter } from "@vaneui/md/yaml";
 
 Resolution order: `frontmatter` prop, then `parseFrontmatter(rawFrontmatter)`, then `undefined`. Malformed YAML renders an inline error above the body and never throws.
 
+A value the document reads as content (`{% $markdoc.frontmatter.title %}`) renders as text when it is a string or a number, and a list renders its items. A map, and a value React cannot show as text, renders as nothing: a date, a set, a map object (YAML's `!!timestamp`, `!!set` and `!!omap` give these), a URL, a promise or an instance of your own class. Pass a date as text (`"2026-12-21"`) to show it. Read as an attribute of a built-in renderer (`{% id=$markdoc.frontmatter.date %}`), such a value is dropped.
+
 ## Including other files
 
 `@vaneui/md/include` expands include tags in Markdown source text before it reaches `<Md>`, so one `.md` file can pull in another by relative path (similar to GitBook includes or VitePress `<!--@include: -->`). It reads from the file system, so it is Node only: run it on the server or in a build step, never in the browser. Because the expansion happens on the raw text, everything else that reads that text (a table of contents, a search index, `llms.txt`, demo extraction) sees the full page too.
@@ -292,7 +294,7 @@ DonutChart:
 ```
 ````
 
-The fence takes the data props of each chart (`data`, `x`, `y`, `series`, `bars`, `lines`, `columns`, `value`, `label`, `group`, `size`), `format` as `Intl.NumberFormat` options, `locale`, `timeZone`, `min`, `max`, `height`, `highlight`, `referenceLines`, `referenceRanges` and `strings`. Functions (`format` as a function, `onValueClick`, `renderTooltip`) cannot be written in YAML. The props are checked before the chart renders, so a mistake in a fence never stops the document: rows that are not maps are left out, a prop of the wrong shape (a `format` that `Intl.NumberFormat` rejects, an unknown locale, a colour that is not a plain CSS colour) is dropped and the chart's default applies, and a chart without the data it needs (`x` and `data` for the x/y charts, `data` as a list of `label` and `value` pairs for `DonutChart`, `FunnelChart` and `BarList`) renders an error card in its place. The entries hold no hooks, so `chartsRegistry` works with the main `Md` in a Server Component; the charts are client components.
+The fence takes the data props of each chart (`data`, `x`, `y`, `series`, `bars`, `lines`, `columns`, `value`, `label`, `group`, `size`), `format` as `Intl.NumberFormat` options (and `xFormat` for the x axis of a `ScatterChart`), `locale`, `timeZone`, `min`, `max`, `height`, `highlight`, `referenceLines`, `referenceRanges` and `strings`. Functions (`format` as a function, `onValueClick`, `renderTooltip`) cannot be written in YAML. The props are checked before the chart renders, so a mistake in a fence never stops the document: rows that are not maps are left out, a label cell that is a map or a list (in the `x` column of the x/y charts, the `label` and `group` columns of a `ScatterChart`, the `y` column of a `Heatmap`) counts as missing, as in a row without that cell, a prop of the wrong shape (a `format` or `xFormat` that `Intl.NumberFormat` rejects, an unknown locale, a colour that is not a plain CSS colour, an `aria-label` that is not text) is dropped and the chart's default applies, and a chart without the data it needs (`x` and `data` for the x/y charts, `data` as a list of `label` and `value` pairs for `DonutChart`, `FunnelChart` and `BarList`) renders an error card in its place. The entries hold no hooks, so `chartsRegistry` works with the main `Md` in a Server Component; the charts are client components.
 
 With the untrusted level (`untrustedPreset` or `strictSanitizePolicy`), the fence passes only the boolean props, so a chart loses its data and shows the error card. Add the chart props to the policy with `chartFenceProps`; they are checked as above:
 
@@ -389,7 +391,7 @@ Errors render through `MdError`, a card styled by `rendererTheme.mdError`. Error
 
 `partial` and `include` never take children. `<Md>` parses `{% partial file="a.md" %}` as if it were written `{% partial file="a.md" /%}` and ignores closing `{% /partial %}` and `{% /include %}` tags, so neither tag can swallow the content after it. The rule applies only while these tags are the library's own: a `partial` or `include` tag you pass in `config.tags` or through a preset parses with Markdoc's normal rules.
 
-`Markdoc.validate(ast, { tags: defaultTagsConfig, partials })` reports a `file` that is not in `partials`, as Markdoc's built-in tag does.
+`Markdoc.validate(ast, { tags: defaultTagsConfig, partials })` reports a `file` that is not in `partials`, as Markdoc's built-in tag does, and a `file` that is not a string (`file={a: 1}`, a list, a number) as an `attribute-type-invalid` error naming its type, never its value.
 
 Presets can contribute `partials` as well. An explicit `config.partials` entry wins over a preset entry with the same name.
 
@@ -405,6 +407,8 @@ Syntax the parser cannot read renders an error in place, with the parser's messa
 
 - Inside a paragraph, a heading, a table cell, a list item or link text it renders through `MdErrorInline`, a `<span>`, so the paragraph stays valid HTML.
 - On its own line it renders through `MdError`, a card.
+
+A tag whose values nest more than 100 levels deep, counting lists, maps and function calls outside strings (`{% id=[[[...]]] %}`, `{% not(not(...)) %}`), is not parsed: it renders the same error in place, `Tag syntax error: Values nested more than 100 levels deep`, inline or on its own line. Markdoc parses and resolves those values by recursion, and a few thousand levels overflowed the call stack, so the whole document failed to render. In a code block such a tag shows as written, like other tag syntax the parser cannot read there, and a fence annotation nested that deep is left out. The limit is for Markdown: data your app passes (the `frontmatter` prop, `config.variables`, a `transform` hook) is not parsed, and lists in it nested more than 100 levels deep render as nothing where the document reads them as content.
 
 A tag that is never closed ends where its paragraph, list item or blockquote ends, so `{% endfor %}` in a sentence (which Markdoc reads as the opening of a tag named `endfor`) no longer pulls the blocks after it into the paragraph. `Markdoc.validate` reports it as `missing-closing` on the tag. A block tag left open at the top level still takes the rest of the document.
 
@@ -484,8 +488,11 @@ With or without a policy, a fence cannot run script or inject markup:
 - `javascript:`, `vbscript:` and non-image `data:` URLs are dropped from every URL-bearing prop (`href`, `src`, `srcSet`, `poster`, `action`, `formAction`, `xlinkHref`, `ping`, `cite`, `background`, `data` and the like). The scheme is read the way a browser reads it, ignoring control characters and whitespace, so `java<Tab>script:` is caught too.
 - `style` passes only as a map and `className` only as text (a list is joined with spaces), so a fence such as `style: "color: red"` cannot stop the render.
 - `rel` loses the `opener` keyword, in any case. A link that opens in a new tab with `rel: opener` would give the opened page a handle on the reader's tab, which it could send to another address.
+- A value that cannot be turned into text is dropped: a map whose `toString` is not a function (`title: {toString: 1}`), a list holding one, and a list nested more than 100 deep. React throws on such a value, which stopped the whole document from rendering. The check reads the value and never calls a function it holds.
+- An `id` keys the component's element only when it is a string or a finite number. Any other `id` (a map, a list, a boolean) is neither the key nor passed to the component, at every level.
+- On the `@vaneui/ui` components of `defaultRegistry`, a `theme` is dropped, whatever its value (`theme: dark`): each of them renders through the theme it is given in place of the one from its `ThemeProvider`, and threw on any value YAML can hold. A prop they render as content, a `ListItem`'s `icon` and a `Blockquote`'s `cite`, is dropped when it holds a map or a list holding one, which React cannot render; text and numbers stay. These components are known by identity, under any name and in a registry you build from `defaultRegistry`; your own components (also one you register under the name of a default one) get `theme`, `icon` and `cite` as given. A registry built straight from `@vaneui/ui` components, in an app that never loads `@vaneui/md/registry`, still passes `theme`, `icon` and `cite` on (and `theme: dark` then stops the document), so spread `defaultRegistry` into your registry instead of listing those components yourself.
 
-Every other prop passes at this level, including `className`, `id`, `style` objects and the props of your own registry components. That suits documents you write yourself. It is not enough for content from users or a model: a fence can still restyle or reposition a component, set ids, and pass any prop a registry component accepts.
+Every other prop passes at this level, including `className`, `id`, `style` objects, plain maps and lists (`config: {dense: true}`, a chart's `data`) and the props of your own registry components. That suits documents you write yourself. It is not enough for content from users or a model: a fence can still restyle or reposition a component, set ids, and pass any prop a registry component accepts.
 
 ### The untrusted level
 
@@ -535,13 +542,13 @@ No policy switches the floor off: `allowedProps: ["onClick"]` or `allowedTags: [
 
 ### What the policy does not cover
 
-- It applies to the props of `vaneui` fences. Markdoc syntax in the Markdown body is not restricted by it: annotations can still set an `id` and classes on a node (`# Title {% #top .wide %}`), and the document can read every variable and call every tag and function you put in `config`. If the content needs no tags, pass `tagSyntax={false}` as well, which turns all of that off (see [Tag syntax in the content](#tag-syntax-in-the-content)).
+- It applies to the props of `vaneui` fences. Markdoc syntax in the Markdown body is not restricted by it: annotations can still set an `id` and classes on a node (`# Title {% #top .wide %}`), and the document can read every variable and call every tag and function you put in `config`. An attribute value the built-in renderers cannot write as text (a map, a list, NaN or Infinity, from an annotation or a frontmatter variable, such as `{% id={toString: 1} %}`) is dropped at any level, and the node renders as it does without it. Data shaped like a Markdoc tag (a map with `$$mdtype: Tag`, in a frontmatter, `config.variables` or a preset) renders as nothing, like any other map, wherever the document reads it. If the content needs no tags, pass `tagSyntax={false}` as well, which turns all of that off (see [Tag syntax in the content](#tag-syntax-in-the-content)).
 - The boolean props stay available at the untrusted level, including layout props such as `fixed` or `absolute`. Add them to `blockedProps` if untrusted content must not take elements out of the flow.
 - A component in your own registry receives the props that pass. If it turns a prop into markup, an element name or a URL by itself, check that prop in the component.
 
 ## Post-transform hook
 
-The `transform` prop runs on Markdoc's renderable tree after transform and before render, so it can rewrite nodes. Built-in helpers: `headingAnchors(options?)` and `rewriteLinks(fn)`.
+The `transform` prop runs on Markdoc's renderable tree after transform and before render, so it can rewrite nodes. Built-in helpers: `headingAnchors(options?)` and `rewriteLinks(fn)`. An attribute a hook sets on a built-in renderer is written when it is a string or a finite number (and the boolean props of `@vaneui/ui`): a map other than `style`, a list, NaN or Infinity is dropped, so give a list attribute as one string (`srcSet: "/a.png 1x, /b.png 2x"`, `"data-x": "a b"`). A `theme` is dropped too, unless it is a `@vaneui/ui` component theme, and so are a `className` or `class` that is not a string and a `tag` that names no element. Build the tags a hook adds with `new Markdoc.Tag(name, attributes, children)`: a plain object with `$$mdtype: "Tag"` is data, and renders as nothing. So is every tag of a copy of the tree made through JSON (`JSON.parse(JSON.stringify(tree))`) or with `structuredClone`, which keep no classes: a hook that returns such a copy renders nothing. Copy a tree with a function that keeps each object's prototype, or rebuild its tags with `new Markdoc.Tag`. A hook result that is no tag, list, text or number (a map, a class instance) renders as nothing too.
 
 ```tsx
 import { Md, headingAnchors } from "@vaneui/md";
@@ -559,7 +566,7 @@ import { Md, headingAnchors } from "@vaneui/md";
 | `## 你好` | `你好` |
 | a second `## Setup` | `setup-1` (then `setup-2`, and so on) |
 
-The slug is lower case, drops punctuation and turns whitespace and `_` into `-`. It keeps the letters and digits of every script. An id is used once per document: repeats are numbered, counting the ids headings already carry (`## Title {% #my-id %}`). A heading with nothing left to slug (only punctuation or emoji) gets no id.
+The slug is lower case, drops punctuation and turns whitespace and `_` into `-`. It keeps the letters and digits of every script. An id is used once per document: repeats are numbered, counting the ids headings already carry (`## Title {% #my-id %}`). A heading with nothing left to slug (only punctuation or emoji) gets no id. An id that is not a string or a finite number (a map or a list from an annotation or a frontmatter variable) counts as none, so the heading gets one from its text.
 
 It accepts `{ slug, link, name, prefix }`. Pass `slug` to match your own anchor convention (for example a docs site whose table of contents computes ids a specific way; repeats of the slug it returns are still numbered), `link: true` to wrap each heading in a plain `<a href="#id">` (a heading that holds a link of its own keeps only the id, since links cannot nest), and `name` when you render headings under a non-default component name.
 

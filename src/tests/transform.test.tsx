@@ -1,5 +1,5 @@
 import React from 'react';
-import { render } from '@testing-library/react';
+import { act, render } from '@testing-library/react';
 import Markdoc from '@markdoc/markdoc';
 import { Md } from '../components/md';
 import { MdStream } from '../stream';
@@ -226,5 +226,135 @@ describe('headingAnchors prefix: several documents on one page', () => {
         expect(document_.contains(target)).toBe(true);
       }
     }
+  });
+});
+
+// Markdoc passes an annotation's value as it is written, so `{% id=12 %}` gives a heading the number
+// 12 and `{% id=0 %}` the number 0. The heading renderer writes a finite number as its digits, so
+// such a heading carries `id="12"` or `id="0"`, and headingAnchors treats it as the id the document
+// set: a later heading whose slug is `12` gets `12-1` (1.7.0 ignored the number and gave both `12`,
+// two elements with one id), and `{% id=0 %}` stays `id="0"` and links to `#0` (1.7.0 read 0 as no id
+// and replaced it with a slug). A prefix goes only before the ids headingAnchors makes.
+
+describe('headingAnchors, given a heading whose id the document set to a number', () => {
+  const headings = (root: ParentNode) =>
+    Array.from(root.querySelectorAll('h1, h2, h3, h4, h5, h6')).map((heading) => ({
+      id: heading.getAttribute('id'),
+      href: heading.querySelector('a')?.getAttribute('href') ?? null,
+    }));
+
+  const TWELVE = '## Twelve {% id=12 %}\n\n## 12\n\n## 12';
+  const ZERO = '## Zero {% id=0 %}\n\n## Setup';
+
+  it.each<[string, Parameters<typeof headingAnchors>[0]]>([
+    ['headingAnchors()', undefined],
+    ['{ link: true }', { link: true }],
+  ])('%s: a number id is the heading\'s own id, which a repeated slug avoids', (_mode, options) => {
+    const { container } = render(<Md content={TWELVE} transform={headingAnchors(options)} />);
+    const result = headings(container);
+    expect(result.map((heading) => heading.id)).toEqual(['12', '12-1', '12-2']);
+    if (options?.link) expect(result.map((heading) => heading.href)).toEqual(['#12', '#12-1', '#12-2']);
+    expect(container.querySelectorAll('[id="12"]')).toHaveLength(1);
+  });
+
+  it.each<[string, Parameters<typeof headingAnchors>[0]]>([
+    ['headingAnchors()', undefined],
+    ['{ link: true }', { link: true }],
+  ])('%s: id 0 is kept as the id 0, not replaced with a slug', (_mode, options) => {
+    const { container } = render(<Md content={ZERO} transform={headingAnchors(options)} />);
+    const result = headings(container);
+    expect(result.map((heading) => heading.id)).toEqual(['0', 'setup']);
+    if (options?.link) expect(result.map((heading) => heading.href)).toEqual(['#0', '#setup']);
+    expect(container.querySelector('[id="zero"]')).toBeNull();
+  });
+
+  it('counts a number id among the ids in use before it, also when the slug comes first', () => {
+    const { container } = render(<Md content={'## 12\n\n## Twelve {% id=12 %}'} transform={headingAnchors()} />);
+    expect(headings(container).map((heading) => heading.id)).toEqual(['12-1', '12']);
+  });
+
+  it.each<[string, Parameters<typeof headingAnchors>[0]]>([
+    ['headingAnchors({ prefix })', { prefix: 'm2-' }],
+    ['{ link: true, prefix }', { link: true, prefix: 'm2-' }],
+  ])('%s: a number id stays as written, without the prefix', (_mode, options) => {
+    const { container } = render(<Md content={'## Zero {% id=0 %}\n\n## Twelve {% id=12 %}\n\n## Twelve'} transform={headingAnchors(options)} />);
+    const result = headings(container);
+    expect(result.map((heading) => heading.id)).toEqual(['0', '12', 'm2-twelve']);
+    if (options?.link) expect(result.map((heading) => heading.href)).toEqual(['#0', '#12', '#m2-twelve']);
+  });
+
+  it('with a prefix of digits, a slug that meets a number id is numbered', () => {
+    const { container } = render(<Md content={'## Twelve {% id=12 %}\n\n## 2'} transform={headingAnchors({ prefix: '1' })} />);
+    expect(headings(container).map((heading) => heading.id)).toEqual(['12', '12-1']);
+  });
+
+  it('a string id the document sets is kept and counted, as before (control)', () => {
+    const { container } = render(<Md content={'## Twelve {% id="12" %}\n\n## 12\n\n## Zero {% id="0" %}'} transform={headingAnchors({ link: true })} />);
+    expect(headings(container)).toEqual([
+      { id: '12', href: '#12' },
+      { id: '12-1', href: '#12-1' },
+      { id: '0', href: '#0' },
+    ]);
+  });
+
+  // Two chat messages: one sets a heading's id to 12, the other to 0. Each has its own prefix, so no
+  // id is on the page twice, and every self-link leads to a heading in its own document.
+  it.each<[string, typeof Md | typeof MdStream]>([
+    ['Md', Md],
+    ['MdStream', MdStream],
+  ])('%s: two documents with their own prefixes share no id, keep their number ids, and link into their own document', (_, Component) => {
+    const first = '## Twelve {% id=12 %}\n\n## 12\n\n## Setup';
+    const second = '## Zero {% id=0 %}\n\n## 0\n\n## Setup';
+    const page = render(
+      <>
+        <div data-testid="first">
+          <Component content={first} transform={headingAnchors({ prefix: 'msg-1-', link: true })} />
+        </div>
+        <div data-testid="second">
+          <Component content={second} transform={headingAnchors({ prefix: 'msg-2-', link: true })} />
+        </div>
+      </>,
+    );
+    expect(headings(page.getByTestId('first'))).toEqual([
+      { id: '12', href: '#12' },
+      { id: 'msg-1-12', href: '#msg-1-12' },
+      { id: 'msg-1-setup', href: '#msg-1-setup' },
+    ]);
+    expect(headings(page.getByTestId('second'))).toEqual([
+      { id: '0', href: '#0' },
+      { id: 'msg-2-0', href: '#msg-2-0' },
+      { id: 'msg-2-setup', href: '#msg-2-setup' },
+    ]);
+    const all = Array.from(page.container.querySelectorAll('[id]')).map((element) => element.id);
+    expect(all).toHaveLength(6);
+    expect(new Set(all).size).toBe(all.length);
+    for (const testId of ['first', 'second']) {
+      const document_ = page.getByTestId(testId);
+      for (const anchor of document_.querySelectorAll('h2 > a')) {
+        const target = page.container.ownerDocument.getElementById(anchor.getAttribute('href')!.slice(1));
+        expect(document_.contains(target)).toBe(true);
+      }
+    }
+  });
+
+  it('MdStream streamed one character at a time: no step gives two headings one id, and it ends with the ids of <Md>', () => {
+    const content = '## Twelve {% id=12 %}\n\nText.\n\n## 12\n\n## Zero {% id=0 %}\n\n## 12';
+    const transform = headingAnchors({ link: true });
+    const { container, rerender } = render(<MdStream content="" transform={transform} />);
+    const duplicates: Array<[number, string[]]> = [];
+    for (let end = 1; end <= content.length; end++) {
+      act(() => rerender(<MdStream content={content.slice(0, end)} transform={transform} />));
+      const ids = Array.from(container.querySelectorAll('[id]')).map((element) => element.id);
+      if (new Set(ids).size !== ids.length) duplicates.push([end, ids]);
+    }
+    expect(duplicates).toEqual([]);
+    const expected = headings(render(<Md content={content} transform={transform} />).container);
+    expect(headings(container)).toEqual(expected);
+    expect(expected).toEqual([
+      { id: '12', href: '#12' },
+      { id: '12-1', href: '#12-1' },
+      { id: '0', href: '#0' },
+      { id: '12-2', href: '#12-2' },
+    ]);
   });
 });

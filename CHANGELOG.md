@@ -6,7 +6,226 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 1.3.0 and earlier were written afterwards from the commit history, and each date is the date of
 the release commit.
 
-## Unreleased
+## 1.7.1
+
+`2026-12-21`
+
+### Security
+
+- An attribute value React cannot write no longer stops a document from rendering or writes junk
+  into it. Markdoc passes an annotation's value as it is written, whatever type the node declares,
+  so plain Markdown such as `# Heading {% id={toString: 1} %}`, `| c {% colspan={toString: 1} %} |`
+  or `| Head {% width={toString: 1} %} |` made React throw, and the whole document rendered
+  nothing, with the default config and under `untrustedPreset` alike; so did a frontmatter variable
+  that holds such a map (`{% id=$markdoc.frontmatter.x %}`). Other maps were written as junk
+  (`id="[object Object]"`, `width:[object Object]`), NaN and Infinity as `NaN` and `Infinity`, a
+  code block's `content` that is not text made React throw and a `language` that is not text was
+  written as `Code, [object Object]`, and a boolean `id`, `colspan` or `rowspan` made React log an
+  error. Such a value is now dropped, and the node renders as it does without it: on every built-in
+  renderer, also when a `transform` hook sets it (`href`, `src`, `alt`, `title`, `content` and the
+  others); a code block whose `content` is not text shows its own body, and one whose `language` is
+  not text has no language. A list was written as its items joined by commas (`id="1,2"`), also a
+  list a `transform` hook set on an attribute (`srcSet: ["/a.png 1x", "/b.png 2x"]`,
+  `data-x: ["a", "b"]`); it is now dropped, so give such an attribute as one string
+  (`srcSet: "/a.png 1x, /b.png 2x"`). A `theme` a `transform` hook set on a built-in renderer
+  (`theme: "dark"`) made its `@vaneui/ui` element throw `theme.getComponentConfig is not a
+  function`, which stopped the document in 1.7.0 too; it is now dropped unless it is a `@vaneui/ui`
+  component theme. A `className` or `class` a hook set that is not a string, and a `tag` that names
+  no element, are dropped as well, and the node renders as it does without them: a number or a
+  boolean made the renderer's `@vaneui/ui` element throw `className.split is not a function` or
+  "Element type is invalid", which stopped the document in 1.7.0 too, and a `tag` of `null`,
+  `undefined` or `""` took the place of the element a paragraph, bold, italic, struck-through or
+  text renderer chooses itself (`p`, `strong`, `em`, `s`, `span`). A string `className` or `class`,
+  and a `tag` that is an element name, a component or a `forwardRef` or `memo` object, are kept.
+  `headingAnchors` gives a heading whose id is not
+  text an id made from its text; it kept the value, and with `link: true` threw on a map whose
+  `toString` is not a function and linked other maps to `#[object Object]`. It now also counts an
+  id that is a number (`{% id=12 %}`, `{% id=0 %}`) as the heading's own id, which repeats avoid,
+  where it ignored it, or replaced 0 with a slug. A string or a finite number is written as before.
+  `Markdoc.validate` with the package's tags no longer throws on a partial tag whose `file` is such
+  a map (`{% partial file={toString: 1} /%}`, a list holding one, or a frontmatter variable that
+  holds one once the variables are resolved): it threw `Cannot convert object to primitive value`
+  instead of returning its errors, and named any other map or list as junk
+  (``Partial `[object Object]` not found``, ``Partial `1,2` not found``). A `file` that is not a
+  string, a number included, is now reported as an `attribute-type-invalid` error that names the
+  attribute and the value's type, never the value; an unknown name is reported as before.
+- Variable data shaped like a Markdoc tag no longer renders as an element. Markdoc's React renderer
+  takes any object whose `$$mdtype` is `"Tag"` for a tag, and the value of a variable reached it
+  unchanged: a YAML frontmatter, the `frontmatter` prop, `config.variables`, a preset's `variables`
+  and a partial's `variables`. So with the README's setup for untrusted content (`untrustedPreset`
+  with `parseYamlFrontmatter`, and with `sanitize={strictSanitizePolicy}` too), a frontmatter value
+  `x: {$$mdtype: Tag, name: script, children: ["alert(1)"]}` read with
+  `{% $markdoc.frontmatter.x %}` wrote `<script>alert(1)</script>` into the server HTML, and one
+  with `attributes: {dangerouslySetInnerHTML: {__html: "<img src=x onerror=alert(1)>"}}` put that
+  image in the page with its `onerror` handler live, through `<Md>`, the client `Md` and
+  `MdStream`, in 1.7.0 and earlier releases too. An `iframe` with `srcDoc`, a `meta` refresh, a
+  `base` or a `form` got through the same way, also inside a list or a map, in an annotation (`{% id=$markdoc.frontmatter.x %}` wrote
+  `id="[object Object]"`) and in an attribute of an app's own tag, whose component was handed an
+  element. A `name` that names no element threw "Element type is invalid", `children` that are not
+  a list threw `children.map is not a function`, and a shape that holds itself overflowed the
+  stack, each stopping the whole document; `headingAnchors`, `rewriteLinks` and hooks built on
+  `visit` threw on such data before the document rendered. Only `tagSyntax: false` prevented it.
+  Such data now renders as nothing, like any other map, wherever the Markdown reads it, and the
+  rest of the document renders. It is made inert after `Markdoc.transform`, before the `transform`
+  hook runs, and again after the hook, for data the hook puts in. That includes the props and
+  children of a React element a hook puts in an attribute value (a prop of an app's own component):
+  Markdoc's renderer walks them as well, so such data among them wrote the element it names; it
+  becomes `null` there, and the element is created again with its type, key and ref. A tag is an
+  instance of a class: `Markdoc.Tag` from any copy of Markdoc, or a class derived from it. A plain
+  object with `$$mdtype: "Tag"` that a `transform` hook adds, such as the tags of a tree the hook
+  copies through JSON (see Changed), renders as nothing too, so build the tags a hook adds with
+  `new Markdoc.Tag(...)`. Variable data that holds
+  itself (a YAML alias such as `x: &a [b, *a]`), read as content or as an attribute value,
+  overflowed the stack in Markdoc's renderer and stopped the document; it is now cut where it
+  comes back.
+- A `vaneui` fence prop whose value cannot be turned into text no longer stops the document. At the
+  floor (no sanitize policy) a prop such as `title: {toString: 1}` or `aria-label: [{toString: 1}]`
+  reached the component, React threw on it, and the whole document rendered nothing. An `id` that
+  holds one made the element's key throw, so the fence rendered as a `vaneui spec parse error` card
+  with its YAML, under `untrustedPreset` too, and siblings whose ids were other maps shared one key.
+  The floor now drops a value that cannot be turned into text, read without calling any function it
+  holds, and keeps plain maps and lists, which an app's own registry components take. An `id` keys
+  the element and reaches the component only when it is a string or a finite number.
+- A `vaneui` fence value that a component writes as text or renders as content no longer stops the
+  document. Each of these made the chart or the component throw, at the floor (no sanitize policy),
+  so the whole document rendered nothing, in 1.7.0 too. A chart's label cell that is a map whose own
+  `toString` is not a function (`{month: {toString: 1}}`), or a list holding one, in the `x` column
+  of a `BarChart`, `LineChart`, `AreaChart` or `ComboChart`, the `label` or `group` column of a
+  `ScatterChart` or the `y` column of a `Heatmap`, threw `Cannot convert object to primitive value`,
+  also with `chartFenceProps` under the strict policy (the README setup for untrusted charts); any
+  other map was written as an `[object Object]` axis label, legend entry and table row, and a list
+  as its items joined by commas. Such a cell now counts as missing, as in a row without it, and the
+  other rows keep their labels. A label column named like a property every object has
+  (`x: constructor`) wrote that function as every label (`function Object() { [native code] }`);
+  only the rows' own cells are read now. A chart's `aria-label` that is a map or a list threw
+  `Objects are not valid as a React child` as the caption of its data table, and was written as
+  `aria-label="[object Object]"` on a `Gauge`, `Sparkline` or `BarList`; only a string or a finite
+  number names a chart now, and anything else is dropped. A `ScatterChart`'s `xFormat` was passed
+  on unchecked, so options `Intl.NumberFormat` rejects (`{style: currency}` without a currency)
+  threw; it is checked like `format`, and dropped when rejected. A `ListItem`'s `icon` or a
+  `Blockquote`'s `cite` holding a map (an empty one too) or a list holding one threw
+  `Objects are not valid as a React child`; it is now dropped, and the item or quote keeps its
+  text, while text and numbers render as before. A prop named `theme` (`theme: dark`, `theme: 1`,
+  `theme: null`, a map, a list) threw `theme.getComponentConfig is not a function` on each of the
+  36 components of `defaultRegistry`, which render through the theme they are given in place of
+  their own; it is now dropped on those components, which the floor knows by identity, under any
+  registry name. An app's own registry component still gets `theme`, `icon` and `cite` as given.
+  The untrusted level (`untrustedPreset`) dropped the `aria-label` map, `icon`, `cite` and `theme`
+  already.
+- Variable data React cannot render no longer stops the document. Read as content
+  (`{% $markdoc.frontmatter.date %}`), a class instance made React throw "Objects are not valid as a
+  React child", so the whole document rendered nothing, in 1.7.0 too: a `Date` (YAML `!!timestamp`),
+  a `RegExp`, an `Error`, a `URL`, a `WeakMap`, an `ArrayBuffer`, a boxed number or boolean, or an
+  app's own class, from a YAML frontmatter, the `frontmatter` prop, `config.variables` or a preset.
+  React wrote the members of a `Set` (YAML `!!set`) and the keys and values of a `Map` (`!!omap`)
+  one after another, and threw on a member that is a map. A promise made Markdoc's transform return
+  a promise in place of the document, which rendered nothing. Each of these now renders as nothing
+  in its place, like a map, and the rest of the document renders; give a date as text in the data
+  to show it. As an attribute value on a built-in renderer (`{% id=$markdoc.frontmatter.date %}`) a
+  class instance was written as its text (a date in the time zone of the machine that rendered it,
+  so server and client markup differed); it is now dropped, like a map. In a `vaneui` fence a date,
+  a set or a map from YAML's explicit tags reached the component as an empty map and binary data
+  as a map of its bytes, so a date `title`, `aria-label`, `data-*` attribute or `Link` `href` was
+  written as `[object Object]` and binary data as a `Text` value was spread into props named `0`,
+  `1` and so on, one per byte; the floor now drops a class instance, or a list holding one, at
+  every sanitize level. A date in a chart's data reaches the chart as a date, which it reads like a
+  date from an app's own data, where it reached it as an empty map.
+- Values nested deep in tag syntax no longer stop the document. Markdoc parses a tag's attribute
+  values and function arguments, and resolves them in the transform, by recursion: a list or map
+  nested 2,000 levels deep in an annotation (`## Heading {% id=[[[...]]] %}`), a partial's
+  `variables` 1,000 levels deep, function calls nested 4,000 deep in a condition, or such a value
+  in an attribute of an app's own tag overflowed the call stack, so the whole document threw, also
+  under `untrustedPreset` and in 1.7.0; from about 10,000 levels the parse itself overflowed, so
+  `parseMarkdown`, `splitBlocks` and `useMdStream` threw too. A tag whose lists, maps and function
+  calls nest more than 100 levels deep (outside strings) is now not parsed: it renders a tag syntax
+  error in its place (`Tag syntax error: Values nested more than 100 levels deep`), through
+  `MdErrorInline` inline and `MdError` on its own line, and the rest of the document renders, in a
+  Markdown-string partial and in `MdStream` too. In a code block such a tag shows as written, like
+  other tag syntax the parser cannot read there, and a fence annotation nested that deep is left
+  out (`Markdoc.validate` reports it with the fence). Up to 100 levels parse as before. Data an app passes is not parsed, so the limit does not apply to it,
+  but a list nested a few thousand levels deep in it (the `frontmatter` prop, `config.variables`, a
+  `transform` hook), read as content, overflowed React's render the same way, and an attribute
+  value nested deeper still overflowed Markdoc's renderer: lists nested more than 100 levels
+  deep among the children now render as nothing, and an attribute value deeper than 100 levels is
+  passed to the component as it is.
+
+### Changed
+
+- A `transform` hook that returns a copy of the tree made through JSON
+  (`JSON.parse(JSON.stringify(tree))`) or with a clone that drops prototypes (`structuredClone`, a
+  spread of the root) now renders nothing. In 1.7.0 such a copy rendered like the tree, because
+  Markdoc's renderer took any object with `$$mdtype: "Tag"` for a tag; tag-shaped data is now inert
+  (see Security), so the copy's tags are data. To keep the tags, rebuild each one with
+  `new Markdoc.Tag(name, attributes, children)`, or copy the tree with a function that keeps each
+  object's prototype. A hook result that is no tag, list, text or number
+  (a map such as `{}`, a class instance) renders as nothing too, through `<Md>`, the client `Md`
+  and `MdStream`.
+- `chartFenceProps` lists `xFormat`, a `ScatterChart`'s number format for its x axis, which is now
+  checked like `format`. Under `strictSanitizePolicy` with `chartFenceProps`, the README setup for
+  untrusted charts, a `ScatterChart` dropped its `xFormat` as an unknown prop and formatted its x
+  axis with the defaults; it now keeps the format. Options `Intl.NumberFormat` rejects are still
+  dropped.
+- A `style` in a `rendererTheme` slot no longer reaches the element. A slot holds the boolean
+  props, `className` and `tag` of its renderer, and TypeScript rejects a `style` in it, but one
+  given anyway (built by a function, or from plain JavaScript) reached the element in 1.7.0 on
+  every renderer that reads its slot but the table header cell and the code block, which dropped
+  it. Now no renderer applies it, and the slots it read keep their boolean props and `className`.
+  (`mdInline`, `mdHardbreak` and `mdSoftbreak` are read by no renderer, then or now.) To style the
+  elements of one renderer, give the slot a `className`, or set the style in a `transform` hook or
+  a custom node.
+
+### Fixed
+
+- Inline code reads left to right again when its first letter is Arabic or Hebrew. With
+  @vaneui/ui 1.14 or later, inline code such as `"مرحبا" + name` read right to left inside
+  right-to-left text, as `name + "مرحبا"`, because the library's stylesheet sets
+  `unicode-bidi: plaintext` on Code, which makes the code take the direction of its first letter
+  and ignore its `dir="ltr"`. Inline code now sets `unicode-bidi: isolate` as an inline style next
+  to `dir="ltr"`, which wins over that rule, so it reads left to right as 1.7.0 promised, also in
+  left-to-right text. A style map that a `transform` hook or a custom node gives the code is kept,
+  with the isolation after it; a `style` that is not a map is dropped (see the next entry). Code
+  blocks were not affected by the direction of their first letter.
+- A `style` that is not a map no longer stops a document from rendering. A `transform` hook or a
+  custom node can give any renderer a `style`: a string or a number made React throw, so the whole
+  document failed to render, and a list reached the element as indexed keys, which wrote
+  `0:color: red` into the server markup and threw in a browser's client render. Code blocks
+  dropped a string or a number but passed a list on, and every other renderer, inline code
+  included, passed each kind on. Every built-in renderer now drops such a `style`, also when it is
+  rendered outside `<Md>`, and keeps a map: on inline code before its isolation, and on a code
+  block over the highlighter's background, so a background the map sets wins. A table header cell
+  given a style map lost the column width the Markdown set (`{% width="40%" %}`): the width now
+  stays unless the map sets one.
+- A style map with declarations React cannot apply no longer stops a document from rendering or
+  writes junk into it: the map's other declarations are kept, on every built-in renderer and on the
+  components of a `vaneui` fence (`style: {width: {toString: 1}}` in YAML) at every sanitize level
+  that lets `style` through. Before, an own `hasOwnProperty` key (`{% style={hasOwnProperty: 1} %}`
+  on an app's own node) made React's client render throw, and a key made of digits (`{0: "red"}`)
+  threw in a browser's client render and wrote `0:red` into the server markup. A declaration whose
+  value React cannot write made React throw on the server and in the client, so the whole document
+  failed to render, when it was an object such as `{toString: 1}` or a symbol, and was written as
+  junk when it was another object or a list (`[object Object]`, `red,blue`), a function (its source
+  code), NaN or Infinity (`NaNpx`, `Infinitypx`). Such declarations are now dropped with their keys;
+  a string, a finite number, a boolean, `null` and `undefined` are kept as React writes them. A map
+  without a prototype, which made React's client render throw, is kept as a copy, and the map given
+  is never changed.
+- A React element a `transform` hook puts in an attribute value (a prop of an app's own component)
+  reaches the component as an element again. Markdoc's renderer copied it key by key: the copy of
+  an element built while `<Md>` rendered took React's development-only owner, which leads back
+  into the render tree, so a client render overflowed the stack and the whole document rendered
+  nothing, and the copy of an element with several children made React warn about keys, in 1.7.0
+  too. The element is now created again with its type, key and ref, and a tag among its props or
+  children still renders as an element. A built-in renderer's element there (`MdCode`,
+  `MdBlockquote`, `MdFence`, also nested in another element) renders as it does on its own, as in
+  1.7.0: with the package defaults, no highlighter and no fence parser, while the document's
+  `rendererTheme`, `highlight` and fence parser reach the nodes Markdoc renders.
+- Tag openers that never close cost less to parse. Markdoc looks for the `%}` of each `{%` up to
+  the end of the source, so a document with thousands of openers that never close took time that
+  grows with the square of its length: 20,000 lines that each open a tag (`{% a1`) took about as
+  long as `Markdoc.parse` on them, over ten seconds, in `<Md>`, `MdStream` and `splitBlocks`, and
+  20,000 such openers in one paragraph several seconds, in 1.7.0 too. An opener with no `%}` after
+  it is now declined after one search, before Markdoc scans it, which takes those documents about
+  a sixth and a fifth of the time `Markdoc.parse` takes. A code block holding such openers costs
+  what Markdoc's own scan of its content costs, as before.
 
 ## 1.7.0
 

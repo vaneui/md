@@ -441,15 +441,30 @@ export function transformLink(node: Node, config: Config): RenderableTreeNodes {
 /**
  * `file` attribute type for the partial tag: like Markdoc's own, it reports a
  * partial that is not in `config.partials` when the document is validated.
+ * Markdoc passes the value as it is written (`file={toString: 1}`, a list, or a
+ * frontmatter variable that holds one), so a value that is not a string is
+ * reported by its type alone and never turned into text: that threw on a map
+ * whose `toString` is not a function and named other maps and lists as junk.
  */
 class PartialFile {
   validate(file: unknown, config: Config): ValidationError[] {
-    if (typeof file === "string" && hasPartial(config.partials, file)) return [];
+    if (typeof file !== "string") {
+      return [
+        {
+          id: "attribute-type-invalid",
+          level: "error",
+          message:
+            "The partial tag's 'file' attribute must be a string naming a partial in `config.partials`, " +
+            `got ${file === null ? "null" : typeof file}.`,
+        },
+      ];
+    }
+    if (hasPartial(config.partials, file)) return [];
     return [
       {
         id: "attribute-value-invalid",
         level: "error",
-        message: `Partial \`${String(file)}\` not found. The 'file' attribute must be set in \`config.partials\``,
+        message: `Partial \`${file}\` not found. The 'file' attribute must be set in \`config.partials\``,
       },
     ];
   }

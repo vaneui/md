@@ -5,7 +5,17 @@ import { Md } from '../components/md';
 import { defaultRegistry } from '../registry';
 import { parseYamlFrontmatter } from '../yaml';
 import { untrustedPreset } from '../preset';
-import { fence, FORBIDDEN_ELEMENTS, INHERITED_KEYS, markupWithOpener, OPENER_PAYLOADS, PAYLOADS } from './fencePayloads';
+import { strictSanitizePolicy } from '../sanitize';
+import {
+  fence,
+  FORBIDDEN_ELEMENTS,
+  INHERITED_KEYS,
+  markupWithOpener,
+  OPENER_PAYLOADS,
+  PAYLOADS,
+  PLAIN_DATA_YAML,
+  TAG_SHAPE_PAYLOADS,
+} from './fencePayloads';
 
 // What a fence may produce in server-rendered HTML, where a <script> or an
 // <iframe srcdoc> in the markup runs as soon as the browser parses it.
@@ -80,5 +90,43 @@ describe.each(LEVELS)('URL props in a vaneui fence, server-rendered HTML, %s', (
     );
     expect(out).not.toMatch(/\s(?:href|src)=/i);
     expect(out).not.toMatch(/script:|data:/i);
+  });
+});
+
+// Data that only looks like a Markdoc tag (`TAG_SHAPE_PAYLOADS`), read from the frontmatter with the
+// README's untrusted setup: Markdoc's renderer made an element of it, so the script payload wrote
+// `<script>alert(1)</script>` into the server HTML. It renders as nothing, like plain data.
+
+describe.each([
+  ...LEVELS,
+  ['sanitize: strictSanitizePolicy', undefined, strictSanitizePolicy],
+] as const)('data that looks like a Markdoc tag in the frontmatter, server-rendered HTML, %s', (_level, presets, sanitize?) => {
+  const html = (yaml: string, renderer: (el: React.ReactElement) => string = renderToStaticMarkup) =>
+    renderer(
+      <Md
+        content={`---\nx: ${yaml}\n---\n\nBefore {% $markdoc.frontmatter.x %} after.\n\n{% $markdoc.frontmatter.x %}\n\n## Anchor {% id=$markdoc.frontmatter.x %}\n\nThe end.`}
+        parseFrontmatter={parseYamlFrontmatter}
+        presets={presets as any}
+        sanitize={sanitize}
+      />,
+    );
+
+  let errorSpy: jest.SpyInstance;
+  beforeEach(() => {
+    errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => errorSpy.mockRestore());
+
+  test.each(TAG_SHAPE_PAYLOADS.map((p) => [p.name, p.yaml]))('%s renders no forbidden element or attribute, and as plain data', (_name, yaml) => {
+    for (const renderer of [renderToStaticMarkup, renderToString]) {
+      let out = '';
+      expect(() => {
+        out = html(yaml, renderer);
+      }).not.toThrow();
+      expect(out).not.toMatch(FORBIDDEN_MARKUP);
+      expect(out).not.toMatch(/\[object |evil\.example|javascript:/);
+      expect(out).toBe(html(PLAIN_DATA_YAML, renderer));
+    }
+    expect(errorSpy).not.toHaveBeenCalled();
   });
 });
