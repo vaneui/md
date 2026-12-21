@@ -2,7 +2,8 @@ import React from "react";
 import { Td } from "@vaneui/ui";
 import { rendererThemeOf, type MdRenderContext, type MdRendererBaseProps } from "../../renderContext";
 
-// Markdown column alignment -> VaneUI text-align prop (Td defaults to textLeft).
+// Markdown column alignment -> VaneUI text-align prop (Td defaults to textStart, the
+// reading-direction start, since @vaneui/ui 1.14.0).
 const alignProps = (align?: string) =>
   align === "center" ? { textCenter: true } :
   align === "right" ? { textRight: true } :
