@@ -13,9 +13,13 @@ the release commit.
 - A `style` in a `rendererTheme` slot no longer reaches the element. A slot holds the boolean
   props, `className` and `tag` of its renderer, and TypeScript rejects a `style` in it, but one
   given anyway (built by a function, or from plain JavaScript) reached the element in 1.7.0 on
-  every renderer but the table header cell and the code block, which dropped it. Now no renderer
-  applies it; the slot's boolean props and `className` still apply. To style the elements of one
-  renderer, give the slot a `className`, or set the style in a `transform` hook or a custom node.
+  every renderer that reads its slot but the table header cell and the code block, which dropped
+  it. Now no renderer applies it, and the slots it read keep their boolean props and `className`.
+  (`mdInline`, `mdHardbreak` and `mdSoftbreak` are read by no renderer, then or now.) To style the
+  elements of one renderer, give the slot a `className`, or set the style in a `transform` hook or
+  a custom node.
+
+### Fixed
 
 - Inline code reads left to right again when its first letter is Arabic or Hebrew. With
   @vaneui/ui 1.14 or later, inline code such as `"مرحبا" + name` read right to left inside
