@@ -12,7 +12,7 @@ import { untrustedPreset } from '../preset';
 import { splitBlocks } from '../splitBlocks';
 import { defaultTagsConfig } from '../config/default-config';
 import { parseMarkdown } from '../tags';
-import { guardInlineNesting, type Token } from '../tokenizer';
+import { guardInlineNesting, tokenize, VALUE_DEPTH_MESSAGE, type Token } from '../tokenizer';
 import { runWithTimeout } from './runWithTimeout';
 import { sameDom } from './variableSites';
 
@@ -678,6 +678,106 @@ describe('values nested deep in tag syntax inside a code block', () => {
   });
 });
 
+// Tag openers whose tag ends far down. A line that opens a tag (`{% $a0`) and has no `%}` of its own
+// makes Markdoc look for the end of the tag further down the source: the first `%}` after it, here
+// on the last line. Every later line's `{%` is inside that tag, so the guard for values nested deep
+// in tag syntax counts its `{` as a level: past 100 of them the tag counts as nested too deep. Where
+// the tag opens a variable (`$`), Markdoc's block rule declines the line (a variable is never a block
+// tag) after the same search, and the line is read as a paragraph. The sources below are the ones
+// the timing tests further down use, at any count.
+
+/** Lines in `prefix` (none, a list item, a quote) that each open a variable, and a last line with the `%}` they all end at. */
+const variableLinesOf = (prefix: string, close: string) => (count: number) =>
+  `${Array.from({ length: count }, (_, index) => `${prefix}{% $a${index}`).join('\n')}\n${close}`;
+/** `{% $aN` on each line, then `%}` on a line of its own. */
+const variableLines = variableLinesOf('', '%}');
+/** `- {% $aN` in each list item, then `%}` on a line of its own (the last item's lazy line). */
+const variableItems = variableLinesOf('- ', '%}');
+/** `> {% $aN` on each line of a quote, then `> %}`. */
+const variableQuote = variableLinesOf('> ', '> %}');
+/** `{%{%` on each line, then `"%}`: the `"` opens a string that holds the `%}`, so no opener ends. */
+const doubleOpeners = (count: number) => `${Array.from({ length: count }, () => '{%{%').join('\n')}\n"%}`;
+
+describe('tag openers whose tag ends far down tokenize as Markdoc reads them, with the depth error past 100 levels (passes before the change)', () => {
+  const plain = new Markdoc.Tokenizer();
+  const deepList = (depth: number) => `${'['.repeat(depth)}1${']'.repeat(depth)}`;
+
+  type Place = 'block' | 'inline';
+
+  /**
+   * The package's tokens next to a plain `Markdoc.Tokenizer`'s for `source`. Each error token the
+   * depth guard wrote (`VALUE_DEPTH_MESSAGE`) is swapped for the token Markdoc wrote at the same
+   * place (its own parse error, or the tag), and where it was is listed: everything else must be
+   * the same token for token.
+   */
+  const againstMarkdoc = (source: string) => {
+    const depthErrors: Place[] = [];
+    const swap = (ours: Token[], theirs: Token[] | undefined, place: Place): unknown[] =>
+      ours.map((token, index) => {
+        const message = (token.meta as { error?: { message?: unknown } } | undefined)?.error?.message;
+        if (token.type === 'error' && message === VALUE_DEPTH_MESSAGE) {
+          depthErrors.push(place);
+          return theirs?.[index];
+        }
+        if (!Array.isArray(token.children)) return token;
+        return { ...token, children: swap(token.children, theirs?.[index]?.children ?? undefined, 'inline') };
+      });
+    const theirs = runWithTimeout(() => plain.tokenize(source), 60000);
+    const ours = JSON.stringify(swap(runWithTimeout(() => tokenize(source), 60000), theirs, 'block'));
+    const markdoc = JSON.stringify(theirs);
+    let at = 0;
+    while (at < ours.length && ours[at] === markdoc[at]) at++;
+    const near = (text: string) => text.slice(Math.max(0, at - 80), at + 80);
+    const difference = at === ours.length && at === markdoc.length ? null : { at, ours: near(ours), markdoc: near(markdoc) };
+    return { difference, depthErrors };
+  };
+
+  // Lines in which a tag opens a variable and ends at the `%}` on the last line. Up to 101 lines, the
+  // tag that opens on the first line holds at most 100 later openers: no depth error. From 102 lines
+  // on it holds more, and where the lines make one paragraph (plain lines, a quote) its inline tag
+  // reports the depth error. In list items each item's paragraph holds its own line alone.
+  const FAR_SOURCES: Array<[name: string, source: (count: number) => string, inlineDepthError: boolean]> = [
+    ['lines that each open a variable, then %}', variableLines, true],
+    ['list items that each open a variable, then %}', variableItems, false],
+    ['quote lines that each open a variable, then > %}', variableQuote, true],
+    ['lines of {%{%, then "%}', doubleOpeners, false],
+  ];
+
+  describe.each(FAR_SOURCES)('%s', (_name, makeSource, inlineDepthError) => {
+    test.each([3, 50, 100, 101])('%i lines tokenize exactly as a plain Markdoc.Tokenizer reads them', (count) => {
+      expect(againstMarkdoc(makeSource(count))).toEqual({ difference: null, depthErrors: [] });
+    });
+
+    const past = inlineDepthError
+      ? "the paragraph's tag, which holds more than 100 later openers, reporting the depth error"
+      : 'with no depth error (no tag a paragraph reads holds more than 100 openers)';
+    test.each([102, 150, 1000])(`%i lines tokenize as a plain Markdoc.Tokenizer reads them, ${past}`, (count) => {
+      expect(againstMarkdoc(makeSource(count))).toEqual({ difference: null, depthErrors: inlineDepthError ? ['inline'] : [] });
+    });
+  });
+
+  test('a block tag whose tag holds 101 later openers reports the depth error on its own line; 100 tokenize as Markdoc reads them', () => {
+    // No `$`: Markdoc's block rule reads the lines as one block tag, up to the `%}` on the last line.
+    const blockTagLines = (count: number) => `${Array.from({ length: count }, (_, index) => `{% a${index}`).join('\n')}\n%}\n\nAfter.`;
+    expect(againstMarkdoc(blockTagLines(101))).toEqual({ difference: null, depthErrors: [] });
+    expect(againstMarkdoc(blockTagLines(102))).toEqual({ difference: null, depthErrors: ['block'] });
+    const error = tokenize(blockTagLines(102))[0];
+    expect([error.type, error.map]).toEqual(['error', [0, 103]]);
+  });
+
+  test.each([
+    ['a self-closing tag on its own line', (value: string) => `{% note x=${value} /%}`, 'block'],
+    ['a variable on its own line', (value: string) => `{% $a x=${value} %}`, 'inline'],
+    ['a variable in a list item', (value: string) => `- {% $a x=${value} %}`, 'inline'],
+    ['a variable in a quote', (value: string) => `> {% $a x=${value} %}`, 'inline'],
+    ['a variable in a paragraph', (value: string) => `Text {% $a x=${value} %} more`, 'inline'],
+  ] as Array<[string, (value: string) => string, Place]>)('%s holding a list nested 101 deep reports the depth error; 100 deep tokenizes as Markdoc reads it', (_name, line, place) => {
+    const documentOf = (depth: number) => `Before.\n\n${line(deepList(depth))}\n\nAfter.`;
+    expect(againstMarkdoc(documentOf(100))).toEqual({ difference: null, depthErrors: [] });
+    expect(againstMarkdoc(documentOf(101))).toEqual({ difference: null, depthErrors: [place] });
+  });
+});
+
 // Unclosed tag openers. Markdoc looks for the end of a tag that opens with `{%`, and an opener
 // that never closes makes it scan to the end of the source, once per opener: a cost that grows with
 // the square of the source, which Markdoc's own parse has. 1.7.0 added nothing to it. The guard for
@@ -685,14 +785,27 @@ describe('values nested deep in tag syntax inside a code block', () => {
 // source as well, before Markdoc did, so the same source took twice to three times as long: 20,000
 // lines of `{% aN` rendered in 22.0s where 1.7.0 took 10.6s, `splitBlocks` on them took 20.7s against
 // 9.1s, `{% x ` 20,000 times in one paragraph 13.4s against 6.1s, and a code block holding 20,000
-// lines of `{% aN` 23.0s against 10.2s. These
-// tests hold the package to the cost of Markdoc's own scan: on the same source, `parseMarkdown` and
-// `splitBlocks` take at most 1.5 times as long as `Markdoc.parse` (the median of three runs, each
+// lines of `{% aN` 23.0s against 10.2s.
+//
+// Openers whose tag ends far down cost the same search. On lines that each open a variable
+// (`{% $aN`) with a `%}` on the last line, Markdoc's block rule searches for the end of each line's
+// tag and declines the line (a variable is no block tag). Where that tag counted as nested too deep
+// (more than 100 later openers inside it), the guard asked Markdoc's rule once whether it read the
+// line as a block tag and, when the rule said no, asked it again, which repeated the whole search: in plain
+// Node `splitBlocks` on 5,000 such lines took 4.72s where 1.7.0 took 2.00s (`Markdoc.parse` 2.02s),
+// 10,000 lines 15.64s against 6.59s, the same in list items and in quotes, and in Jest
+// `parseMarkdown` took 2.5 to 2.6 times as long as `Markdoc.parse`. On lines of `{%{%` with a `"%}`
+// at the end (a string that holds the `%}`, so no opener ends), the guard's own search for the end
+// took 1.31 times as long as 1.7.0 in plain Node and 4.1 times as long in Jest, whose code runs in a
+// `vm` context, where a `Math.max` call per bracket in that search is slow.
+//
+// These tests hold the package to the cost of Markdoc's own scan: on the same source, `parseMarkdown`
+// and `splitBlocks` take at most 1.5 times as long as `Markdoc.parse` (the median of three runs, each
 // under the watchdog). Timing tests: they compare two times taken on the same machine one after the
 // other, but can still fail under heavy load; run them alone before treating a failure as a
 // regression.
 
-describe('timing: unclosed tag openers cost no more than Markdoc.parse spends on them (timing test, run alone before treating a failure as a regression)', () => {
+describe('timing: tag openers that never close, or close far down, cost no more than Markdoc.parse spends on them (timing test, run alone before treating a failure as a regression)', () => {
   const COUNT = 5000;
   const RUNS = 3;
   const RATIO = 1.5;
@@ -701,8 +814,17 @@ describe('timing: unclosed tag openers cost no more than Markdoc.parse spends on
   const inlineOf = (count: number) => `Text ${'{% x '.repeat(count)}`;
   const fenceOf = (count: number) => `\`\`\`js\n${linesOf(count)}\n\`\`\`\n\nAfter.`;
 
-  const SOURCES: Array<[name: string, source: (count: number) => string]> = [
+  /** Sources of lines: `parseMarkdown` and `splitBlocks` are timed on each. */
+  const LINE_SOURCES: Array<[name: string, source: (count: number) => string]> = [
     ['5,000 lines that each open a tag and never close it', linesOf],
+    ['5,000 lines that each open a variable ({% $aN), then %} on the last line', variableLines],
+    ['5,000 list items that each open a variable (- {% $aN), then %} on the last line', variableItems],
+    ['5,000 quote lines that each open a variable (> {% $aN), then > %} on the last line', variableQuote],
+    ['5,000 lines of {%{%, then "%} on the last line', doubleOpeners],
+  ];
+
+  const SOURCES: Array<[name: string, source: (count: number) => string]> = [
+    ...LINE_SOURCES,
     ['5,000 unclosed openers in one paragraph', inlineOf],
     ['a code block holding 5,000 lines of unclosed openers', fenceOf],
   ];
@@ -732,12 +854,12 @@ describe('timing: unclosed tag openers cost no more than Markdoc.parse spends on
   };
 
   test.each(SOURCES)('%s: parseMarkdown takes at most 1.5 times as long as Markdoc.parse', (_name, makeSource) => {
-    // The source parses as Markdoc reads it: the openers stay text.
+    // The source parses as Markdoc reads it.
     expect(JSON.stringify(parseMarkdown(makeSource(50)))).toBe(JSON.stringify(Markdoc.parse(makeSource(50))));
     expectAtMostMarkdocsCost(makeSource, (source) => parseMarkdown(source));
   }, 180000);
 
-  test('5,000 lines that each open a tag and never close it: splitBlocks takes at most 1.5 times as long as Markdoc.parse', () => {
-    expectAtMostMarkdocsCost(linesOf, (source) => splitBlocks(source));
+  test.each(LINE_SOURCES)('%s: splitBlocks takes at most 1.5 times as long as Markdoc.parse', (_name, makeSource) => {
+    expectAtMostMarkdocsCost(makeSource, (source) => splitBlocks(source));
   }, 180000);
 });
