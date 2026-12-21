@@ -4,6 +4,7 @@ import { rendererThemeOf, type HighlightFn, type MdRenderContext } from "../../r
 import type { MdRendererProps } from "../../rendererTheme";
 import { renderSpec } from "../../spec";
 import { MdError } from "../errors/MdError";
+import { styleMap } from "../../styleMap";
 
 // Every code block, whatever renders it, scrolls sideways inside one focusable box: a line wider
 // than the block scrolls there instead of widening the page (on a phone too), and tabIndex lets a
@@ -22,20 +23,23 @@ const scroller: React.CSSProperties = {
 // A highlighter draws its code on a background of its own (`HighlightFn.background`). The card
 // takes that background, so the code fills one surface instead of sitting on a second panel
 // inside the card's padding, and the theme's token colors keep the contrast they were made for.
-// A style the fence brings itself still wins.
+// A style map the fence brings itself (from a transform hook or an app's own fence node) still
+// wins, declaration by declaration. A `style` that is not a map (a string, a number, a list) is
+// dropped (`styleMap`): React throws on it, or writes a list's indexes as property names, and the
+// document does not render.
 const withBackground = (style: unknown, background: unknown): React.CSSProperties | undefined => {
-  const own = style && typeof style === "object" ? (style as React.CSSProperties) : undefined;
+  const own = styleMap(style);
   return typeof background === "string" && background ? { backgroundColor: background, ...own } : own;
 };
 
 const renderCodeBlock = (
   content: string,
   language: string | undefined,
-  rest: Record<string, unknown>,
+  { style, ...rest }: Record<string, unknown>,
   fenceProps: MdRendererProps | undefined,
   highlight?: HighlightFn,
 ) => (
-  <Card {...fenceProps} {...rest} style={withBackground(rest.style, highlight?.background)}>
+  <Card {...fenceProps} {...rest} style={withBackground(style, highlight?.background)}>
     <div style={scroller} tabIndex={0} dir="ltr" role="group" aria-label={language ? `Code, ${language}` : "Code"}>
       {highlight ? (
         highlight(content, language)

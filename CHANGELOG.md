@@ -16,9 +16,19 @@ the release commit.
   `unicode-bidi: plaintext` on Code, which makes the code take the direction of its first letter
   and ignore its `dir="ltr"`. Inline code now sets `unicode-bidi: isolate` as an inline style next
   to `dir="ltr"`, which wins over that rule, so it reads left to right as 1.7.0 promised, also in
-  left-to-right text. A style map that a `transform` hook or a custom node gives the code is kept;
-  a `style` that is not a map, which made React throw and stopped the document from rendering, is
-  now dropped, as on code blocks. Code blocks were not affected.
+  left-to-right text. A style map that a `transform` hook or a custom node gives the code is kept,
+  with the isolation after it; a `style` that is not a map is dropped (see the next entry). Code
+  blocks were not affected by the direction of their first letter.
+- A `style` that is not a map no longer stops a document from rendering. A `transform` hook or a
+  custom node can give any renderer a `style`: a string or a number made React throw, so the whole
+  document failed to render, and a list reached the element as indexed keys, which wrote
+  `0:color: red` into the server markup and threw in a browser's client render. Code blocks
+  dropped a string or a number but passed a list on, and every other renderer, inline code
+  included, passed each kind on. Every built-in renderer now drops such a `style`, also when it is
+  rendered outside `<Md>`, and keeps a map: on inline code before its isolation, and on a code
+  block over the highlighter's background, so a background the map sets wins. A table header cell
+  given a style map lost the column width the Markdown set (`{% width="40%" %}`): the width now
+  stays unless the map sets one.
 
 ## 1.7.0
 

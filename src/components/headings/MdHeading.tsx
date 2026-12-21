@@ -1,9 +1,10 @@
 import React from "react";
 import { Title } from "@vaneui/ui";
 import { rendererThemeOf, type MdRenderContext, type MdRendererBaseProps } from "../../renderContext";
+import { styleMap } from "../../styleMap";
 
 export const MdHeading: React.FC<MdRendererBaseProps> = (props) => {
-  const { level, children, mdContext, ...rest } = props as { level: number; children: React.ReactNode; mdContext?: MdRenderContext } & Record<string, unknown>;
+  const { level, children, mdContext, style, ...rest } = props as { level: number; children: React.ReactNode; mdContext?: MdRenderContext } & Record<string, unknown>;
   const theme = rendererThemeOf(mdContext);
   const tags = ["h1","h2","h3","h4","h5","h6"] as const;
   type HeadingTag = typeof tags[number];
@@ -36,5 +37,5 @@ export const MdHeading: React.FC<MdRendererBaseProps> = (props) => {
       break;
   }
 
-  return <Title {...theme.mdHeading} {...rest} {...size} tag={tag}>{children}</Title>;
+  return <Title {...theme.mdHeading} {...rest} style={styleMap(style)} {...size} tag={tag}>{children}</Title>;
 };

@@ -13,7 +13,7 @@ import peerDepsExternal from 'rollup-plugin-peer-deps-external';
  * added later goes in this list.
  */
 const privateDeclarations =
-  /^(?:include-paths|include-blocks|trimNewlines|setupTests|fenceCheck|specComponent|specError|tags|tokenizer)\.d\.ts$|^tests\//;
+  /^(?:include-paths|include-blocks|trimNewlines|setupTests|fenceCheck|specComponent|specError|styleMap|tags|tokenizer)\.d\.ts$|^tests\//;
 
 const dropPrivateDeclarations = () => ({
   name: 'drop-private-declarations',

@@ -1,9 +1,10 @@
 import React from "react";
 import { List } from "@vaneui/ui";
 import { rendererThemeOf, type MdRenderContext, type MdRendererBaseProps } from "../../renderContext";
+import { styleMap } from "../../styleMap";
 
 export const MdList: React.FC<MdRendererBaseProps> = (props) => {
-  const { children, ordered, start, mdContext, ...rest } = props as {
+  const { children, ordered, start, mdContext, style, ...rest } = props as {
     children: React.ReactNode;
     ordered?: boolean;
     start?: unknown;
@@ -16,5 +17,5 @@ export const MdList: React.FC<MdRendererBaseProps> = (props) => {
     ? { listDecimal: true, ...(typeof start === "number" && Number.isInteger(start) ? { start } : {}) }
     : { listDisc: true };
 
-  return <List {...theme.mdList} {...rest} {...listProps}>{children}</List>;
+  return <List {...theme.mdList} {...rest} style={styleMap(style)} {...listProps}>{children}</List>;
 };
