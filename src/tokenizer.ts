@@ -159,44 +159,84 @@ const opensValue = (code: number) => code === 91 || code === 123 || code === 40;
 const closesValue = (code: number) => code === 93 || code === 125 || code === 41;
 
 /**
- * Where the tag that opens at `start` ends (the index of its `%}`, as Markdoc's
- * `findTagEnd` finds it: the first `%}` outside a `"` string, a backslash in a
- * string escaping the character after it) and whether its lists (`[`), maps
- * (`{`) and function calls (`(`) nest more than `MAX_VALUE_DEPTH` deep outside
- * strings. `end` is null, and `deep` false, for a tag that never ends.
- *
- * A tag with no `%}` after its opener is found to never end by one native
- * search, without a step per character: an opener left unclosed in a long
- * document is looked at once per rule that meets it, and the guards decline
- * it before Markdoc scans it again. Otherwise linear in the tag's length.
+ * How many characters the searches below read one at a time before they hand
+ * the rest to the engine's string search: a stop that close (a string next to
+ * a string) costs less read by hand than a call to the engine.
  */
-function scanTag(source: string, start: number): { end: number | null; deep: boolean } {
-  if (source.indexOf(CLOSE, start) < 0) return { end: null, deep: false };
-  let depth = 0;
-  let deepest = 0;
-  let inString = false;
-  let escaped = false;
-  for (let pos = start; pos < source.length; pos++) {
-    const code = source.charCodeAt(pos);
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (code === BACKSLASH) escaped = true;
-      else if (code === QUOTE) inString = false;
-      continue;
-    }
-    if (code === QUOTE) inString = true;
-    else if (code === PERCENT && source.startsWith(CLOSE, pos)) return { end: pos, deep: deepest > MAX_VALUE_DEPTH };
-    else if (pos < start + OPEN.length) continue;
-    else if (opensValue(code)) deepest = Math.max(deepest, ++depth);
-    else if (closesValue(code) && depth > 0) depth -= 1;
+const NEAR = 16;
+
+/**
+ * Where the tag that opens at `start` ends: the index of its `%}`, as Markdoc's
+ * `findTagEnd` finds it (the first `%}` outside a `"` string, a backslash in a
+ * string escaping the character after it), or null for a tag that never ends.
+ *
+ * Markdoc steps through the source one character at a time and calls a
+ * function at each; this goes from one `"`, `\` or `%}` to the next, with the
+ * engine's own string search past the first few characters, each search
+ * bounded by the next stop, so it reads the same characters in a fraction of
+ * the time and stays linear in the tag's length. The inline guard runs it on
+ * every opener it meets and the block guard on a line it is asked to make a
+ * token for, so for an opener that never closes or closes far down, which
+ * Markdoc scans to the end each time, it is what the guards add to that scan.
+ */
+function findTagEnd(source: string, start: number): number | null {
+  // The first `%}` at or after `pos`.
+  let close = source.indexOf(CLOSE, start);
+  let pos = start;
+  while (close >= 0) {
+    // Outside a string the tag ends at that `%}`, unless a `"` before it opens a string.
+    const quote = firstBefore(source, '"', pos, close);
+    if (quote < 0) return close;
+    // A string that never ends holds every later `%}`.
+    pos = afterString(source, quote + 1);
+    if (pos < 0) return null;
+    if (close < pos) close = source.indexOf(CLOSE, pos);
   }
-  return { end: null, deep: false };
+  return null;
+}
+
+/** The index of the first `char` in `source` from `from` up to `to`, or -1. */
+function firstBefore(source: string, char: string, from: number, to: number): number {
+  const code = char.charCodeAt(0);
+  const near = from + NEAR < to ? from + NEAR : to;
+  for (let pos = from; pos < near; pos++) if (source.charCodeAt(pos) === code) return pos;
+  if (near >= to) return -1;
+  // The search runs on the slice up to `to`, so it stops there.
+  const at = source.slice(near, to).indexOf(char);
+  return at < 0 ? -1 : near + at;
+}
+
+/**
+ * Where the string that `pos` is in (just after its opening `"`) ends: the
+ * index after the first `"` that no backslash escapes, or -1 for a string
+ * that never ends.
+ */
+function afterString(source: string, pos: number): number {
+  // The first `"` at or after `pos` once searched (-1 for none), -2 before.
+  let quote = -2;
+  for (;;) {
+    const near = pos + NEAR < source.length ? pos + NEAR : source.length;
+    for (; pos < near; pos++) {
+      const code = source.charCodeAt(pos);
+      if (code === QUOTE) return pos + 1;
+      // The backslash escapes the character after it, whatever it is.
+      if (code === BACKSLASH) pos++;
+    }
+    if (pos >= source.length) return -1;
+    if (quote < pos && quote !== -1) quote = source.indexOf('"', pos);
+    if (quote < 0) return -1;
+    const escape = firstBefore(source, "\\", pos, quote);
+    if (escape < 0) return quote + 1;
+    pos = escape + 2;
+  }
 }
 
 /**
  * Whether the lists, maps and function calls in `source` from `from` to `to`
  * (a tag's inner text, which holds no `%}` outside a string) nest more than
- * `MAX_VALUE_DEPTH` deep outside strings.
+ * `MAX_VALUE_DEPTH` deep outside strings. It stops at the first level past
+ * that, so a tag that ends far down and nests too deep near its start is read
+ * only up to there.
  */
 function nestsTooDeep(source: string, from: number, to: number): boolean {
   let depth = 0;
@@ -259,6 +299,7 @@ interface ValueInlineState extends InlineState, PushState {}
 interface ValueBlockState extends BlockState, PushState {
   src: string;
   bMarks: number[];
+  eMarks: number[];
   tShift: number[];
 }
 
@@ -303,11 +344,16 @@ const errorMeta = (location: unknown) => ({ error: { message: VALUE_DEPTH_MESSAG
  *
  * The depth is counted in the tag's text, outside strings, before anything
  * parses it, so a tag at most `MAX_VALUE_DEPTH` deep parses exactly as before.
- * Finding a tag's end costs no more than Markdoc's own search for it: an
- * opener that never ends is declined here, as Markdoc's rule declines it after
- * the same search, so Markdoc does not search a second time, and the ends of
- * the tags in a fence's content come from one pass over it. As with the other
- * guards, a tokenizer of another shape is returned unguarded.
+ * What the guard adds stays small next to Markdoc's own search for a tag's end,
+ * which runs once per rule that meets an opener and grows with the square of
+ * the source when many openers never close or close far down: an opener that
+ * never ends is declined here (the block rule after one native search, the
+ * inline rule after `findTagEnd`), as Markdoc's rule declines it after its
+ * search, so Markdoc does not search a second time; the block rule asks
+ * Markdoc's rule at most once for a line it declines, and only the call that
+ * makes a token counts the depth; and the ends of the tags in a fence's
+ * content come from one pass over it. As with the other guards, a tokenizer
+ * of another shape is returned unguarded.
  */
 export function guardValueNesting<T extends object>(tokenizer: T): T {
   const parser = (tokenizer as { parser?: { inline?: { ruler?: InlineRuler }; block?: { ruler?: BlockRuler }; core?: { ruler?: CoreRuler } } }).parser;
@@ -318,11 +364,11 @@ export function guardValueNesting<T extends object>(tokenizer: T): T {
       const tagRule = original as InlineRule;
       ruler.at(TAG_RULE, (state, silent) => {
         if (state.src.startsWith(OPEN, state.pos)) {
-          const { end, deep } = scanTag(state.src, state.pos);
+          const end = findTagEnd(state.src, state.pos);
           // Markdoc's rule looks for the end from the same place, the same way, and declines a tag
           // that never ends: decline it here, so an unclosed opener is not scanned a second time.
           if (end === null) return false;
-          if (deep) {
+          if (nestsTooDeep(state.src, state.pos + OPEN.length, end)) {
             if (!silent) (state as ValueInlineState).push("error", "", 0).meta = errorMeta(null);
             state.pos = end + CLOSE.length;
             return true;
@@ -345,18 +391,31 @@ export function guardValueNesting<T extends object>(tokenizer: T): T {
         const state = blockState as ValueBlockState;
         const start = state.bMarks[startLine] + state.tShift[startLine];
         if (state.src.startsWith(OPEN, start)) {
-          const { end, deep } = scanTag(state.src, start);
-          // As in the inline rule: Markdoc's rule declines a tag that never ends, after the same scan.
-          if (end === null) return false;
-          // Only where Markdoc reads the line as a block tag (asked without making a token).
-          if (deep && tagRule(state, startLine, endLine, true)) {
-            if (silent) return true;
-            const lines = state.src.slice(start, end + CLOSE.length).split("\n").length;
-            const token = state.push("error", "", 0);
-            token.meta = errorMeta({ start: { offset: start + OPEN.length }, end: { offset: end } });
-            token.map = [startLine, startLine + lines];
-            state.line += lines;
-            return true;
+          // As in the inline rule: Markdoc's rule searches for the tag's end and declines a tag that
+          // never ends. With no `%}` after the opener, decline it after one native search.
+          if (!state.src.includes(CLOSE, start)) return false;
+          // Asked without making a token, Markdoc's rule parses nothing, and it gives a tag nested too
+          // deep the answer this guard would: only the call that makes a token needs the depth.
+          if (!silent) {
+            // A tag that ends on its own line (searched on the line alone) is short: its depth is
+            // counted first, and Markdoc is asked whether it reads the line as a block tag only when
+            // that matters. A tag that runs past its line, or never ends, Markdoc searches to its end
+            // anyway: it is asked first (without making a token, and never again after a no, which holds
+            // for the call that makes one too), so that on lines that each open a variable (`{% $a`)
+            // with a `%}` far down, which it declines, no second pass over the rest of the source is
+            // added for each line. A line it reads as a block tag takes the lines up to the tag's end.
+            const onLine = findTagEnd(state.src.slice(0, state.eMarks[startLine]), start);
+            if (onLine === null && !tagRule(state, startLine, endLine, true)) return false;
+            const end = onLine ?? findTagEnd(state.src, start);
+            if (end !== null && nestsTooDeep(state.src, start + OPEN.length, end)) {
+              if (onLine !== null && !tagRule(state, startLine, endLine, true)) return false;
+              const lines = state.src.slice(start, end + CLOSE.length).split("\n").length;
+              const token = state.push("error", "", 0);
+              token.meta = errorMeta({ start: { offset: start + OPEN.length }, end: { offset: end } });
+              token.map = [startLine, startLine + lines];
+              state.line += lines;
+              return true;
+            }
           }
         }
         return tagRule(state, startLine, endLine, silent);
@@ -402,7 +461,7 @@ function hideDeepFenceTags(token: FenceToken): Array<() => void> {
     const at = info.indexOf(OPEN);
     if (at >= 0) {
       // Markdoc reads the annotation up to its end, or to the end of the info when it has none.
-      const { end } = scanTag(info, at);
+      const end = findTagEnd(info, at);
       if (nestsTooDeep(info, at + OPEN.length, end ?? info.length)) {
         token.info = info.slice(0, at);
         undo.push(() => {
