@@ -28,7 +28,14 @@ the release commit.
   (`srcSet: "/a.png 1x, /b.png 2x"`). A `theme` a `transform` hook set on a built-in renderer
   (`theme: "dark"`) made its `@vaneui/ui` element throw `theme.getComponentConfig is not a
   function`, which stopped the document in 1.7.0 too; it is now dropped unless it is a `@vaneui/ui`
-  component theme. `headingAnchors` gives a heading whose id is not
+  component theme. A `className` or `class` a hook set that is not a string, and a `tag` that names
+  no element, are dropped as well, and the node renders as it does without them: a number or a
+  boolean made the renderer's `@vaneui/ui` element throw `className.split is not a function` or
+  "Element type is invalid", which stopped the document in 1.7.0 too, and a `tag` of `null`,
+  `undefined` or `""` took the place of the element a paragraph, bold, italic, struck-through or
+  text renderer chooses itself (`p`, `strong`, `em`, `s`, `span`). A string `className` or `class`,
+  and a `tag` that is an element name, a component or a `forwardRef` or `memo` object, are kept.
+  `headingAnchors` gives a heading whose id is not
   text an id made from its text; it kept the value, and with `link: true` threw on a map whose
   `toString` is not a function and linked other maps to `#[object Object]`. It now also counts an
   id that is a number (`{% id=12 %}`, `{% id=0 %}`) as the heading's own id, which repeats avoid,
@@ -40,6 +47,31 @@ the release commit.
   (``Partial `[object Object]` not found``, ``Partial `1,2` not found``). A `file` that is not a
   string, a number included, is now reported as an `attribute-type-invalid` error that names the
   attribute and the value's type, never the value; an unknown name is reported as before.
+- Variable data shaped like a Markdoc tag no longer renders as an element. Markdoc's React renderer
+  takes any object whose `$$mdtype` is `"Tag"` for a tag, and the value of a variable reached it
+  unchanged: a YAML frontmatter, the `frontmatter` prop, `config.variables`, a preset's `variables`
+  and a partial's `variables`. So with the README's setup for untrusted content (`untrustedPreset`
+  with `parseYamlFrontmatter`, and with `sanitize={strictSanitizePolicy}` too), a frontmatter value
+  `x: {$$mdtype: Tag, name: script, children: ["alert(1)"]}` read with
+  `{% $markdoc.frontmatter.x %}` wrote `<script>alert(1)</script>` into the server HTML, and one
+  with `attributes: {dangerouslySetInnerHTML: {__html: "<img src=x onerror=alert(1)>"}}` put that
+  image in the page with its `onerror` handler live, through `<Md>`, the client `Md` and
+  `MdStream`, in 1.7.0 and earlier releases too. An `iframe` with `srcDoc`, a `meta` refresh, a
+  `base` or a `form` got through the same way, also inside a list or a map, in an annotation (`{% id=$markdoc.frontmatter.x %}` wrote
+  `id="[object Object]"`) and in an attribute of an app's own tag, whose component was handed an
+  element. A `name` that names no element threw "Element type is invalid", `children` that are not
+  a list threw `children.map is not a function`, and a shape that holds itself overflowed the
+  stack, each stopping the whole document; `headingAnchors`, `rewriteLinks` and hooks built on
+  `visit` threw on such data before the document rendered. Only `tagSyntax: false` prevented it.
+  Such data now renders as nothing, like any other map, wherever the Markdown reads it, and the
+  rest of the document renders. It is made inert after `Markdoc.transform`, before the `transform`
+  hook runs, and again after the hook, for data the hook puts in. A tag is an instance of a class:
+  `Markdoc.Tag` from any copy of Markdoc, or a class derived from it. A plain object with
+  `$$mdtype: "Tag"` that a `transform` hook adds, such as a tree passed through JSON, renders as
+  nothing too, so build the tags a hook adds with `new Markdoc.Tag(...)`. Variable data that holds
+  itself (a YAML alias such as `x: &a [b, *a]`), read as content or as an attribute value,
+  overflowed the stack in Markdoc's renderer and stopped the document; it is now cut where it
+  comes back.
 - A `vaneui` fence prop whose value cannot be turned into text no longer stops the document. At the
   floor (no sanitize policy) a prop such as `title: {toString: 1}` or `aria-label: [{toString: 1}]`
   reached the component, React threw on it, and the whole document rendered nothing. An `id` that

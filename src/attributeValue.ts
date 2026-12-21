@@ -75,8 +75,13 @@ export function attributeText(value: unknown): string | undefined {
  * (`isComponentTheme`) is dropped too, whatever its value: every renderer's element is a
  * `@vaneui/ui` component, which renders through the theme it is given in place of its own, and a
  * `transform` hook that set `theme: "dark"` made it throw `theme.getComponentConfig is not a
- * function`, so the document rendered nothing. Returns the same object when nothing is dropped, a
- * copy otherwise; the props given are never changed.
+ * function`, so the document rendered nothing. `className` and `class` are kept only as strings,
+ * and `tag` only when it names an element (`isElementType`): the `@vaneui/ui` element splits its
+ * `className` into classes and renders its `tag`, so a number or a boolean a hook set there threw
+ * `className.split is not a function` or "Element type is invalid", and a `tag` that names nothing
+ * (`null`, `undefined`, `""`) replaced the element a renderer chose itself (the `p` of a paragraph).
+ * Returns the same object when nothing is dropped, a copy otherwise; the props given are never
+ * changed.
  */
 export function writableProps(props: Record<string, unknown>): Record<string, unknown> {
   let kept: Record<string, unknown> | undefined;
@@ -88,9 +93,22 @@ export function writableProps(props: Record<string, unknown>): Record<string, un
   return kept ?? props;
 }
 
+/**
+ * Whether `value` names an element React can render as a renderer's `tag`: a non-empty string (an
+ * element name), a function (a component) or one of React's own objects (`forwardRef`, `memo`),
+ * which carry a symbol `$$typeof` no Markdown can write.
+ */
+function isElementType(value: unknown): boolean {
+  if (typeof value === "string") return value !== "";
+  if (typeof value === "function") return true;
+  return typeof value === "object" && value !== null && typeof (value as { $$typeof?: unknown }).$$typeof === "symbol";
+}
+
 function isWritable(key: string, value: unknown): boolean {
   if (NOT_ATTRIBUTES.has(key)) return true;
   if (key === "theme") return isComponentTheme(value);
+  if (key === "className" || key === "class") return typeof value === "string";
+  if (key === "tag") return isElementType(value);
   switch (typeof value) {
     case "symbol":
       return false;

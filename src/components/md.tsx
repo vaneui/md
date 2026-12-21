@@ -8,6 +8,7 @@ import { mergePresets, applyPresetProps } from "../preset";
 import { defaultRendererTheme, mergeRendererTheme, type MdRendererTheme } from "../rendererTheme";
 import type { MdRenderContext } from "../renderContext";
 import { writableProps } from "../attributeValue";
+import { withoutTagShapes } from "../tagShapes";
 
 // Only the package's own renderers receive `mdContext`, so custom components never see an unknown prop.
 const builtInRenderers = new Set<unknown>(Object.values(defaultComponents));
@@ -128,9 +129,13 @@ export function prepareMd(rawProps: MdProps, baseTheme: MdRendererTheme): Prepar
     sanitize,
   };
 
-  const transformed = Markdoc.transform(ast, markdocConfig);
+  // Variable data reaches the tree as it is given, and Markdoc's renderer takes any object whose
+  // `$$mdtype` is "Tag" for a tag: a frontmatter value shaped like one wrote `<script>` into the
+  // page. Such data is made inert before the hook, which walks the tree (and broke on a shape
+  // without `children` or `attributes`), and again after it, for data the hook puts in.
+  const transformed = withoutTagShapes(Markdoc.transform(ast, markdocConfig));
   return {
-    tree: transform ? transform(transformed) : transformed,
+    tree: transform ? withoutTagShapes(transform(transformed)) : transformed,
     mdContext,
     components: mergedConfig.components ?? {},
     parseError,
