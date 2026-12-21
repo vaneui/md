@@ -8,6 +8,17 @@ the release commit.
 
 ## Unreleased
 
+### Fixed
+
+- Inline code reads left to right again when its first letter is Arabic or Hebrew. With
+  @vaneui/ui 1.14 or later, inline code such as `"مرحبا" + name` read right to left inside
+  right-to-left text, as `name + "مرحبا"`, because the library's stylesheet sets
+  `unicode-bidi: plaintext` on Code, which makes the code take the direction of its first letter
+  and ignore its `dir="ltr"`. Inline code now sets `unicode-bidi: isolate` as an inline style next
+  to `dir="ltr"`, which wins over that rule, so it reads left to right as 1.7.0 promised, also in
+  left-to-right text. A style the Markdown or a `transform` hook gives the code is kept. Code
+  blocks were not affected.
+
 ## 1.7.0
 
 `2026-12-19`
