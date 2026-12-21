@@ -20,6 +20,51 @@ export const STYLES_NOT_A_MAP: ReadonlyArray<[string, unknown]> = [
   ['a list of maps (the form other React renderers take)', [{ color: 'red' }]],
 ];
 
+// A map is not always one React can apply. Its client render reads a style map with
+// `styles.hasOwnProperty(name)`, so a map with an own `hasOwnProperty` key throws "styles.hasOwnProperty
+// is not a function" (jsdom throws too), and so does a map without `Object.prototype`. It sets a name
+// made of digits as `element.style[0] = ...`, which a browser refuses (see `browserStyleDeclarations`).
+// Server markup takes both: `has-own-property:1px` and `0:red`, which no browser reads. Markdown makes
+// such maps: Markdoc reads `{% style={hasOwnProperty: 1} %}` and `{% style={0: "red"} %}` into them, and
+// YAML reads `style: {hasOwnProperty: 1}` in a `vaneui` fence.
+
+/** The declarations kept next to a key React cannot set: a plain name, a camelCase name and a custom property. */
+export const KEPT_STYLE = { color: 'red', backgroundColor: 'blue', '--x': '1px' } as const;
+
+/** `KEPT_STYLE` as an element's inline declarations read it (`declarationsOf`). */
+export const KEPT_DECLARATIONS: Readonly<Record<string, string>> = { color: 'red', 'background-color': 'blue', '--x': '1px' };
+
+/**
+ * Maps of CSS properties with keys React's client render cannot set, next to `KEPT_STYLE`. Each such
+ * key is dropped and the declarations next to it are kept, so the element gets `KEPT_DECLARATIONS`.
+ */
+export const MAPS_WITH_KEYS_REACT_CANNOT_SET: ReadonlyArray<[string, Record<string, unknown>]> = [
+  ['an own hasOwnProperty key', { hasOwnProperty: 1, ...KEPT_STYLE }],
+  ['names made of digits', { 0: 'red', 12: 'blue', ...KEPT_STYLE }],
+  ['an own hasOwnProperty key and a name made of digits', { hasOwnProperty: 'none', 0: 'red', ...KEPT_STYLE }],
+];
+
+/** A copy of a value in which every map, at any depth, has no prototype (as a custom parser may return). */
+export const withoutPrototypes = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(withoutPrototypes);
+  if (typeof value !== 'object' || value === null) return value;
+  const copy = Object.create(null) as Record<string, unknown>;
+  for (const [key, item] of Object.entries(value)) copy[key] = withoutPrototypes(item);
+  return copy;
+};
+
+/**
+ * The property names of server markup's `style` attributes that come from a key React's client
+ * render cannot set: `has-own-property` (an own `hasOwnProperty` key) and a name made of digits.
+ */
+export const unsettableStyleNames = (html: string): string[] =>
+  [...html.matchAll(/\sstyle="([^"]*)"/g)].flatMap((match) =>
+    match[1]
+      .split(';')
+      .map((declaration) => declaration.split(':')[0].trim())
+      .filter((name) => name.toLowerCase() === 'has-own-property' || /^\d+$/.test(name)),
+  );
+
 /** A transform hook that gives every tag of the renderers named a `style`. */
 export const styleHook =
   (style: unknown, names: string | readonly string[]): MdTransform =>

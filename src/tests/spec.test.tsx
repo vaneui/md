@@ -8,7 +8,18 @@ import { parseYamlFrontmatter } from '../yaml';
 import { defaultRegistry } from '../registry';
 import { untrustedPreset } from '../preset';
 import type { MdProps } from '../types';
-import { browserStyleDeclarations, declarationsOf, indexedStyleKeys, indexedStyles } from './styleProps';
+import { MdStream } from '../stream';
+import {
+  browserStyleDeclarations,
+  declarationsOf,
+  indexedStyleKeys,
+  indexedStyles,
+  KEPT_DECLARATIONS,
+  KEPT_STYLE,
+  MAPS_WITH_KEYS_REACT_CANNOT_SET,
+  unsettableStyleNames,
+  withoutPrototypes,
+} from './styleProps';
 
 const Plain: React.FC<React.PropsWithChildren<{ 'data-testid'?: string }>> = ({
   children,
@@ -310,6 +321,174 @@ describe('sanitizeSpecProps — style and className of the wrong type', () => {
           expect(declarationsOf(element)).not.toHaveProperty('color');
         }
       });
+    });
+  });
+});
+
+// A map React cannot apply (see styleProps.ts): YAML reads `style: {hasOwnProperty: 1}` and
+// `style: {0: red}` in a fence into maps that passed the sanitizer as they were. React's client render
+// threw "styles.hasOwnProperty is not a function" on the first, a browser threw on `element.style[0] =`
+// for the second, and server markup got `has-own-property:1px` and `0:red`. Those keys are dropped and
+// the declarations next to them are kept, at every level that lets `style` through.
+describe('sanitizeSpecProps — a style map with keys React cannot set', () => {
+  const styleAllowed = { ...strictSanitizePolicy, allowedProps: ['style'] };
+
+  /** Fails the test on a `console.error`, which is how React reports a style it cannot apply. */
+  let consoleError: jest.SpyInstance;
+  beforeEach(() => {
+    consoleError = jest.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+      throw new Error(`console.error: ${args.map(String).join(' ')}`);
+    });
+  });
+  afterEach(() => consoleError.mockRestore());
+
+  it.each(MAPS_WITH_KEYS_REACT_CANNOT_SET)(
+    '%s: dropped, the other declarations kept, and the map given is left as it was',
+    (_kind, map) => {
+      for (const policy of [undefined, styleAllowed]) {
+        const style = { ...map };
+        expect(sanitizeSpecProps({ style }, policy)).toEqual({ style: KEPT_STYLE });
+        expect(style).toEqual(map);
+      }
+    },
+  );
+
+  // A YAML parser makes no map without a prototype, but a custom `parseFrontmatter` or an app that
+  // calls sanitizeSpecProps itself can pass one, and React's client render threw on it
+  // ("styles.hasOwnProperty is not a function").
+  describe('a map without a prototype comes back as a style React applies, with its declarations', () => {
+    const STYLES: Array<[string, Record<string, unknown>]> = [
+      ['only declarations', { ...KEPT_STYLE }],
+      ...MAPS_WITH_KEYS_REACT_CANNOT_SET,
+    ];
+
+    describe('in a client render', () => {
+      browserStyleDeclarations();
+
+      it.each(STYLES)('%s', (_kind, map) => {
+        for (const policy of [undefined, styleAllowed]) {
+          const { style } = sanitizeSpecProps({ style: withoutPrototypes(map) }, policy);
+          expect(style).toEqual(KEPT_STYLE);
+          const { container, unmount } = render(<div data-testid="styled" style={style as React.CSSProperties} />);
+          const element = container.querySelector('[data-testid="styled"]') as HTMLElement;
+          expect(declarationsOf(element)).toEqual(KEPT_DECLARATIONS);
+          expect(indexedStyleKeys(element)).toEqual([]);
+          unmount();
+        }
+      });
+    });
+
+    it.each(STYLES)('%s, in server markup', (_kind, map) => {
+      for (const policy of [undefined, styleAllowed]) {
+        const { style } = sanitizeSpecProps({ style: withoutPrototypes(map) }, policy);
+        const html = renderToStaticMarkup(<div style={style as React.CSSProperties} />);
+        expect(unsettableStyleNames(html)).toEqual([]);
+        const host = document.createElement('div');
+        host.innerHTML = html;
+        expect(declarationsOf(host.firstElementChild as HTMLElement)).toEqual(KEPT_DECLARATIONS);
+      }
+    });
+  });
+
+  /** A Card and the Text inside it, each with the map as its `style`, between two paragraphs. */
+  const fenceDocument = (map: Record<string, unknown>) =>
+    [
+      'before',
+      '',
+      '```vaneui',
+      'Card:',
+      `  style: ${JSON.stringify(map)}`,
+      '  children:',
+      '    - Text:',
+      `        style: ${JSON.stringify(map)}`,
+      '        text: hi',
+      '```',
+      '',
+      'after',
+    ].join('\n');
+
+  // The levels that let `style` through: the floor, and a strict policy that allows it on purpose.
+  // `untrustedPreset` drops `style`. A parser that returns maps without a prototype reaches the
+  // sanitizer through `expandShorthand`, which copies every map.
+  const LEVELS: Array<[string, Partial<MdProps>]> = [
+    ['the floor', { parseFrontmatter: parseYamlFrontmatter }],
+    ['a strict policy that allows style', { parseFrontmatter: parseYamlFrontmatter, sanitize: styleAllowed }],
+    ['the floor, with a parser that returns maps without a prototype', { parseFrontmatter: (raw: string) => withoutPrototypes(parseYamlFrontmatter(raw)) as Record<string, unknown> }],
+  ];
+
+  /** The document is there, and the Card and the Text each have exactly the other declarations. */
+  const expectStyled = (root: HTMLElement) => {
+    expect(root.textContent).toContain('before');
+    expect(root.textContent).toContain('after');
+    const styled = [...root.querySelectorAll('*')].filter((element) => {
+      expect(indexedStyleKeys(element)).toEqual([]);
+      return 'color' in declarationsOf(element);
+    });
+    expect(styled.map((element) => [element.textContent?.trim(), declarationsOf(element)])).toEqual([
+      ['hi', KEPT_DECLARATIONS],
+      ['hi', KEPT_DECLARATIONS],
+    ]);
+  };
+
+  describe.each(LEVELS)('a vaneui fence at %s', (_level, levelProps) => {
+    const props = (map: Record<string, unknown>): MdProps => ({
+      content: fenceDocument(map),
+      components: defaultRegistry,
+      ...levelProps,
+    });
+
+    it('a map React applies keeps its declarations (control)', () => {
+      const html = renderToStaticMarkup(<Md {...props({ ...KEPT_STYLE })} />);
+      const host = document.createElement('div');
+      host.innerHTML = html;
+      expectStyled(host);
+    });
+
+    it.each(MAPS_WITH_KEYS_REACT_CANNOT_SET)('%s: dropped in server markup; the other declarations kept', (_kind, map) => {
+      let html = '';
+      expect(() => {
+        html = renderToStaticMarkup(<Md {...props(map)} />);
+      }).not.toThrow();
+      expect(unsettableStyleNames(html)).toEqual([]);
+      const host = document.createElement('div');
+      host.innerHTML = html;
+      expectStyled(host);
+    });
+
+    describe('in a client render', () => {
+      browserStyleDeclarations();
+
+      it.each(MAPS_WITH_KEYS_REACT_CANNOT_SET)('%s: dropped; the other declarations kept, and the document renders', (_kind, map) => {
+        const { container } = render(<Md {...props(map)} />);
+        expectStyled(container);
+      });
+    });
+  });
+
+  describe('MdStream', () => {
+    browserStyleDeclarations();
+
+    it('one character at a time: every step renders without those keys and no error card, the styled Text stays once shown, and it ends equal to <Md>', () => {
+      const [, map] = MAPS_WITH_KEYS_REACT_CANNOT_SET[MAPS_WITH_KEYS_REACT_CANNOT_SET.length - 1];
+      const content = fenceDocument(map);
+      const rest = { parseFrontmatter: parseYamlFrontmatter, components: defaultRegistry };
+      const { container, rerender } = render(<MdStream content="" {...rest} />);
+      let shown = false;
+      for (let end = 1; end <= content.length; end += 1) {
+        rerender(<MdStream content={content.slice(0, end)} {...rest} />);
+        expect(container.textContent).not.toMatch(/parse error|Error:/);
+        const styledText = [...container.querySelectorAll('p')].some(
+          (element) => element.textContent === 'hi' && declarationsOf(element).color === 'red',
+        );
+        if (shown) expect(styledText).toBe(true);
+        shown ||= styledText;
+        for (const element of container.querySelectorAll('*')) expect(indexedStyleKeys(element)).toEqual([]);
+      }
+      expect(shown).toBe(true);
+      expectStyled(container);
+      const expected = render(<Md content={content} {...rest} />).container;
+      // The same DOM; a style set on an update may come after the other attributes.
+      if (!container.isEqualNode(expected)) expect(container.innerHTML).toBe(expected.innerHTML);
     });
   });
 });

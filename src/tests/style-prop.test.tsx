@@ -5,7 +5,8 @@ import '@testing-library/jest-dom';
 import { Md } from '../components/md';
 import { Md as ClientMd } from '../client';
 import { MdStream } from '../stream';
-import { defaultComponents } from '../config/default-config';
+import Markdoc, { type Config } from '@markdoc/markdoc';
+import { defaultComponents, defaultNodesConfig } from '../config/default-config';
 import { visit, type MdTransform } from '../transform';
 import type { MdProps } from '../types';
 import {
@@ -13,7 +14,10 @@ import {
   declarationsOf,
   indexedStyleKeys,
   indexedStyles,
+  KEPT_DECLARATIONS,
+  MAPS_WITH_KEYS_REACT_CANNOT_SET,
   STYLES_NOT_A_MAP,
+  unsettableStyleNames,
 } from './styleProps';
 
 // The family of the inline code and code block cases (direction.test.tsx and
@@ -189,5 +193,168 @@ describe('a style a transform hook gives any renderer', () => {
     expectRendered(container);
     const expected = render(<Md content={DOCUMENT} transform={transform} />).container;
     expect(container.innerHTML).toBe(expected.innerHTML);
+  });
+});
+
+// A map React cannot apply (see styleProps.ts): an own `hasOwnProperty` key made React's client render
+// throw "styles.hasOwnProperty is not a function", and a name made of digits made a browser throw on
+// `element.style[0] = ...`, so the whole document rendered nothing; server markup got
+// `has-own-property:1px` and `0:red`. Those keys are dropped, and the declarations next to them (a
+// plain name, a camelCase name, a custom property) are kept.
+
+/** Fails the test on a `console.error`, which is how React reports a style it cannot apply. */
+const failOnConsoleError = (): void => {
+  let spy: jest.SpyInstance;
+  beforeEach(() => {
+    spy = jest.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+      throw new Error(`console.error: ${args.map(String).join(' ')}`);
+    });
+  });
+  afterEach(() => spy.mockRestore());
+};
+
+/** Server markup without a key React's client render cannot set, read back the way a browser reads it. */
+const serverMarkup = (element: React.ReactElement): HTMLElement => {
+  let html = '';
+  expect(() => {
+    html = renderToStaticMarkup(element);
+  }).not.toThrow();
+  expect(unsettableStyleNames(html)).toEqual([]);
+  const host = document.createElement('div');
+  host.innerHTML = html;
+  return host;
+};
+
+describe('a style map with keys React cannot set, given to any renderer by a transform hook', () => {
+  browserStyleDeclarations();
+  failOnConsoleError();
+
+  const withKept = (elements: Probed[]): Probed[] =>
+    elements.map((element) => ({ ...element, declarations: { ...element.declarations, ...KEPT_DECLARATIONS } }));
+
+  describe.each(CLIENT_RENDERERS)('%s', (_name, renderMd) => {
+    test.each(MAPS_WITH_KEYS_REACT_CANNOT_SET)(
+      '%s: dropped; every element keeps the other declarations, and the document renders',
+      (_kind, map) => {
+        const expected = withKept(baseline());
+        const style = { ...map };
+        const { container } = render(renderMd({ content: DOCUMENT, transform: probe(style) }));
+        expect(expectRendered(container)).toEqual(expected);
+        expect(style).toEqual(map);
+      },
+    );
+  });
+
+  describe.each(SERVER_RENDERERS)('server markup of %s', (_name, renderMd) => {
+    test.each(MAPS_WITH_KEYS_REACT_CANNOT_SET)(
+      '%s: dropped; every element keeps the other declarations, and the document renders',
+      (_kind, map) => {
+        const expected = withKept(baseline());
+        expect(expectRendered(serverMarkup(renderMd({ content: DOCUMENT, transform: probe({ ...map }) })))).toEqual(expected);
+      },
+    );
+  });
+
+  test('MdStream, one character at a time: every step renders with the other declarations, and it ends equal to <Md>', () => {
+    const [, map] = MAPS_WITH_KEYS_REACT_CANNOT_SET[MAPS_WITH_KEYS_REACT_CANNOT_SET.length - 1];
+    const transform = probe({ ...map });
+    const { container, rerender } = render(<MdStream content="" transform={transform} />);
+    for (let end = 1; end <= DOCUMENT.length; end += 1) {
+      rerender(<MdStream content={DOCUMENT.slice(0, end)} transform={transform} />);
+      for (const element of container.querySelectorAll('[data-probe]')) {
+        expect(indexedStyleKeys(element)).toEqual([]);
+        expect(declarationsOf(element)).toMatchObject(KEPT_DECLARATIONS);
+      }
+    }
+    expectRendered(container);
+    const expected = render(<Md content={DOCUMENT} transform={transform} />).container;
+    // The same DOM; a style set on an update may come after the other attributes.
+    if (!container.isEqualNode(expected)) expect(container.innerHTML).toBe(expected.innerHTML);
+  });
+});
+
+describe("a style map with keys React cannot set, from a Markdown attribute of an app's own nodes", () => {
+  browserStyleDeclarations();
+  failOnConsoleError();
+
+  /** The default node, with a `style` attribute the Markdown sets (`{% style={color: "red"} %}`). */
+  const withStyleAttribute = (name: 'heading' | 'paragraph' | 'th' | 'fence') => ({
+    ...defaultNodesConfig[name]!,
+    attributes: { ...defaultNodesConfig[name]!.attributes, style: { type: Object } },
+  });
+
+  const config = {
+    nodes: {
+      heading: withStyleAttribute('heading'),
+      paragraph: withStyleAttribute('paragraph'),
+      th: withStyleAttribute('th'),
+      fence: withStyleAttribute('fence'),
+    },
+  } as NonNullable<MdProps['config']>;
+
+  /** A heading, a paragraph, a table header cell and a code block, each given the map as its `style` attribute. */
+  const styledDocument = (map: Record<string, unknown>): string => {
+    const style = `style=${JSON.stringify(map)}`;
+    return [
+      `# Heading {% ${style} %}`,
+      '',
+      `Text {% ${style} %}`,
+      '',
+      `| Head {% width="40%" ${style} %} | Other |`,
+      '|---|---|',
+      '| Cell | Last |',
+      '',
+      `\`\`\`js {% ${style} %}`,
+      'fence',
+      '```',
+    ].join('\n');
+  };
+
+  /** Every element that took the map, by its text, with its inline declarations; no element has an indexed key. */
+  const styled = (root: HTMLElement) => {
+    expect(root.textContent).toContain('Heading');
+    expect(root.textContent).toContain('Last');
+    expect(root.textContent).toContain('fence');
+    return [...root.querySelectorAll('*')]
+      .filter((element) => {
+        expect(indexedStyleKeys(element)).toEqual([]);
+        return 'color' in declarationsOf(element);
+      })
+      .map((element) => ({ text: element.textContent?.trim(), declarations: declarationsOf(element) }));
+  };
+
+  const EXPECTED = [
+    { text: 'Heading', declarations: KEPT_DECLARATIONS },
+    { text: 'Text', declarations: KEPT_DECLARATIONS },
+    { text: 'Head', declarations: { width: '40%', ...KEPT_DECLARATIONS } },
+    { text: 'fence', declarations: KEPT_DECLARATIONS },
+  ];
+
+  test('Markdoc reads each map with its keys, and the nodes accept it', () => {
+    for (const [, map] of MAPS_WITH_KEYS_REACT_CANNOT_SET) {
+      const ast = Markdoc.parse(styledDocument(map));
+      expect(Markdoc.validate(ast, config as Config)).toEqual([]);
+      const paragraph = [...ast.walk()].find((node) => node.type === 'paragraph');
+      expect(paragraph?.attributes.style).toEqual(map);
+    }
+  });
+
+  describe.each(CLIENT_RENDERERS)('%s', (_name, renderMd) => {
+    test.each(MAPS_WITH_KEYS_REACT_CANNOT_SET)(
+      '%s: dropped; each element keeps the other declarations, and the document renders',
+      (_kind, map) => {
+        const { container } = render(renderMd({ content: styledDocument(map), config }));
+        expect(styled(container)).toEqual(EXPECTED);
+      },
+    );
+  });
+
+  describe.each(SERVER_RENDERERS)('server markup of %s', (_name, renderMd) => {
+    test.each(MAPS_WITH_KEYS_REACT_CANNOT_SET)(
+      '%s: dropped; each element keeps the other declarations, and the document renders',
+      (_kind, map) => {
+        expect(styled(serverMarkup(renderMd({ content: styledDocument(map), config })))).toEqual(EXPECTED);
+      },
+    );
   });
 });
