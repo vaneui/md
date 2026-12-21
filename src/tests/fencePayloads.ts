@@ -73,3 +73,56 @@ export const elementsWithOpener = (root: Element): Element[] =>
 /** The same check on server markup: every `rel="..."` value in it. */
 export const markupWithOpener = (html: string): string[] =>
   [...html.matchAll(/\srel="([^"]*)"/gi)].map((match) => match[1]).filter((value) => relKeywords(value).includes('opener'));
+
+/**
+ * Fence prop values that cannot be turned into text: a map whose own `toString` is not a function,
+ * and a list holding one. React writes a prop it puts on an element as `'' + value`, which throws
+ * on them ("Cannot convert object to primitive value"), on the server and in a client render. At
+ * the floor every other prop passes, so a `title`, `aria-label`, `data-*` or `alt` holding one
+ * stopped the whole document; an `id` holding one made the fence's key throw, which rendered the
+ * fence as a `vaneui spec parse error` card, at the untrusted level too. Each is the YAML text of
+ * the value.
+ */
+export const TEXTLESS_VALUES: ReadonlyArray<[kind: string, yaml: string]> = [
+  ['a map whose own toString is a number', '{toString: 1}'],
+  ['a map whose own toString is null', '{toString: null}'],
+  ['a list holding such a map', '[{toString: 1}]'],
+];
+
+/** A fence whose component has a prop holding a value, and the same fence without that prop. */
+export interface TextlessPropPayload {
+  name: string;
+  /** The fence's YAML with the prop holding the value written `value`. */
+  yaml: (value: string) => string;
+  /** The same YAML without the prop: what the fence renders once the prop is dropped. */
+  without: string;
+}
+
+/**
+ * Props of the default registry components that React writes onto an element. Holding a value of
+ * `TEXTLESS_VALUES`, each prop is dropped, and the component and the document render as without it.
+ */
+export const TEXTLESS_PROP_PAYLOADS: readonly TextlessPropPayload[] = [
+  { name: 'title on a Text', yaml: (v) => `Text:\n  title: ${v}\n  text: hi`, without: 'Text:\n  text: hi' },
+  { name: 'aria-label on a Text', yaml: (v) => `Text:\n  aria-label: ${v}\n  text: hi`, without: 'Text:\n  text: hi' },
+  { name: 'a data attribute on a Text', yaml: (v) => `Text:\n  data-x: ${v}\n  text: hi`, without: 'Text:\n  text: hi' },
+  { name: 'alt on an Img', yaml: (v) => `Img:\n  src: /i.png\n  alt: ${v}`, without: 'Img:\n  src: /i.png' },
+  { name: 'width on an Img', yaml: (v) => `Img:\n  src: /i.png\n  alt: A picture\n  width: ${v}`, without: 'Img:\n  src: /i.png\n  alt: A picture' },
+  { name: 'title on a Link', yaml: (v) => `Link:\n  href: /docs\n  title: ${v}\n  text: Docs`, without: 'Link:\n  href: /docs\n  text: Docs' },
+  { name: 'lang on a Link', yaml: (v) => `Link:\n  href: /docs\n  lang: ${v}\n  text: Docs`, without: 'Link:\n  href: /docs\n  text: Docs' },
+  { name: 'target on a Button link', yaml: (v) => `Button:\n  href: /docs\n  target: ${v}\n  text: Docs`, without: 'Button:\n  href: /docs\n  text: Docs' },
+  { name: 'title on a Badge', yaml: (v) => `Badge success:\n  title: ${v}\n  text: Live`, without: 'Badge success:\n  text: Live' },
+  {
+    name: 'title on a Text in a Card, next to a sibling',
+    yaml: (v) => `Card:\n  - Text:\n      title: ${v}\n      text: hi\n  - Text: next`,
+    without: 'Card:\n  - Text:\n      text: hi\n  - Text: next',
+  },
+  { name: 'title in the verbose form', yaml: (v) => `component: Text\ntitle: ${v}\ntext: hi`, without: 'component: Text\ntext: hi' },
+  // The id is the React key too.
+  { name: 'id on a Text', yaml: (v) => `Text:\n  id: ${v}\n  text: hi`, without: 'Text:\n  text: hi' },
+  {
+    name: 'id on a Text in a Col, next to a sibling',
+    yaml: (v) => `Col:\n  - Text:\n      id: ${v}\n      text: one\n  - Text: two`,
+    without: 'Col:\n  - Text:\n      text: one\n  - Text: two',
+  },
+];
