@@ -6,7 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 1.3.0 and earlier were written afterwards from the commit history, and each date is the date of
 the release commit.
 
-## Unreleased
+## 1.7.1
+
+`2026-12-21`
 
 ### Security
 
