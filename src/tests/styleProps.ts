@@ -44,6 +44,108 @@ export const MAPS_WITH_KEYS_REACT_CANNOT_SET: ReadonlyArray<[string, Record<stri
   ['an own hasOwnProperty key and a name made of digits', { hasOwnProperty: 'none', 0: 'red', ...KEPT_STYLE }],
 ];
 
+// A map React can set is not always one it can write either: React writes a declaration's value as
+// text. A string goes as it is, a number with `px` where the property takes a length, and a boolean,
+// `null` or `undefined` as nothing. Any other value is made text with `'' + value` in server markup
+// and by assigning it to `element.style` in a client render, so (React 19.1, probed in Node and jsdom):
+// - an object whose own `toString` is not a function (`{toString: 1}`, `{toString: null}`), one whose
+//   `toString` throws, a list holding such an object, an object without a prototype and a symbol make
+//   React throw ("Cannot convert object to primitive value", "Cannot convert a Symbol value to a
+//   string") on the server and in a client render, so the whole document renders nothing;
+// - any other object or list is written as its text: `--bad:[object Object]`, `--bad:red,blue`, a
+//   date's long form, a function's source code (`--bad:() => 'red'`), which no browser reads;
+// - NaN and Infinity are written as `NaNpx` and `Infinitypx`, with a React error in development
+//   ("`NaN` is an invalid value for the `minWidth` css style property").
+// Markdown makes some of them: Markdoc reads `{% style={color: {toString: 1}} %}` and
+// `{% width={toString: 1} %}` on a table header cell, and YAML reads `style: {width: {toString: 1}}`
+// or `.nan` in a `vaneui` fence. Through `<Md>`, Markdoc's React renderer copies an attribute's maps
+// first, so an object without a prototype or a date reaches React as `{}` and is written
+// `[object Object]`; `sanitizeSpecProps` hands it to React as it is. A bigint is left out: React
+// writes its digits, as it does the same digits in a string, without an error.
+
+/** A declaration's value React cannot write, with its text in a Markdoc attribute and in YAML when those can write it. */
+export interface StyleValue {
+  kind: string;
+  value: unknown;
+  /** The value as a Markdoc attribute writes it (`{% style={color: <markdoc>} %}`). */
+  markdoc?: string;
+  /** The value as YAML in a `vaneui` fence writes it (`style: {color: <yaml>}`). */
+  yaml?: string;
+}
+
+/**
+ * Declaration values React cannot write (see above). In a style map, each one is dropped with its
+ * key and the map's other declarations are kept, so `withStyleValue(value)` gives an element
+ * `KEPT_DECLARATIONS`.
+ */
+export const STYLE_VALUES_REACT_CANNOT_WRITE: ReadonlyArray<StyleValue> = [
+  { kind: 'a map whose own toString is a number', value: { toString: 1 }, markdoc: '{toString: 1}', yaml: '{toString: 1}' },
+  { kind: 'a map whose own toString is null', value: { toString: null }, markdoc: '{toString: null}', yaml: '{toString: null}' },
+  { kind: 'a list holding such a map', value: [{ toString: 1 }], markdoc: '[{toString: 1}]', yaml: '[{toString: 1}]' },
+  {
+    kind: 'a map whose toString throws',
+    value: {
+      toString() {
+        throw new Error('toString of a style value');
+      },
+    },
+  },
+  { kind: 'a map without a prototype', value: Object.create(null) },
+  { kind: 'a symbol', value: Symbol('red') },
+  { kind: 'a map', value: { a: 1 }, markdoc: '{a: 1}', yaml: '{a: 1}' },
+  { kind: 'a list of strings', value: ['red', 'blue'], markdoc: '["red", "blue"]', yaml: '[red, blue]' },
+  { kind: 'a date', value: new Date(0) },
+  { kind: 'a function', value: () => 'red' },
+  { kind: 'NaN', value: NaN, yaml: '.nan' },
+  { kind: 'Infinity', value: Infinity, yaml: '.inf' },
+  { kind: '-Infinity', value: -Infinity, yaml: '-.inf' },
+];
+
+/**
+ * `KEPT_STYLE` with a value React cannot write, under a length property (`minWidth`, where React adds
+ * `px` to a number) and a custom property (`--bad`, which keeps any text it is given, so a value
+ * written as text shows in jsdom as it would in a browser).
+ */
+export const withStyleValue = (value: unknown): Record<string, unknown> => ({ minWidth: value, '--bad': value, ...KEPT_STYLE });
+
+/** `withStyleValue` as a Markdoc attribute value (`{% style=... %}`), from the value's Markdoc text. */
+export const markdocStyleWith = (value: string): string =>
+  `{minWidth: ${value}, "--bad": ${value}, color: "red", backgroundColor: "blue", "--x": "1px"}`;
+
+/** `withStyleValue` as a YAML flow map in a `vaneui` fence, from the value's YAML text. */
+export const yamlStyleWith = (value: string): string =>
+  `{minWidth: ${value}, "--bad": ${value}, color: red, backgroundColor: blue, "--x": 1px}`;
+
+/** The declarations `withStyleValue` adds (`min-width`, `--bad`) in server markup's `style` attributes. */
+export const unwrittenStyleDeclarations = (html: string): string[] =>
+  [...html.matchAll(/\sstyle="([^"]*)"/g)].flatMap((match) =>
+    match[1].split(';').filter((declaration) => /^\s*(min-width|--bad)\s*:/.test(declaration)),
+  );
+
+/**
+ * A map of React's own value types: kept as it is. A string and a finite number are written (a number
+ * with `px` on a length), and a boolean, `null` or `undefined` write nothing.
+ */
+export const STYLE_OF_REACT_VALUE_TYPES: Readonly<Record<string, unknown>> = {
+  ...KEPT_STYLE,
+  maxWidth: 12,
+  opacity: 0.5,
+  zIndex: -1,
+  '--n': 0,
+  display: null,
+  visibility: false,
+  textAlign: undefined,
+};
+
+/** `STYLE_OF_REACT_VALUE_TYPES` as an element's inline declarations read it (`declarationsOf`). */
+export const DECLARATIONS_OF_REACT_VALUE_TYPES: Readonly<Record<string, string>> = {
+  ...KEPT_DECLARATIONS,
+  'max-width': '12px',
+  opacity: '0.5',
+  'z-index': '-1',
+  '--n': '0',
+};
+
 /** A copy of a value in which every map, at any depth, has no prototype (as a custom parser may return). */
 export const withoutPrototypes = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(withoutPrototypes);
