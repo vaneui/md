@@ -6,6 +6,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Md } from '../components/md';
 import { parseYamlFrontmatter } from '../yaml';
 import { defaultRegistry } from '../registry';
+import { untrustedPreset } from '../preset';
+import type { MdProps } from '../types';
+import { browserStyleDeclarations, declarationsOf, indexedStyleKeys, indexedStyles } from './styleProps';
 
 const Plain: React.FC<React.PropsWithChildren<{ 'data-testid'?: string }>> = ({
   children,
@@ -245,23 +248,69 @@ describe('sanitizeSpecProps — style and className of the wrong type', () => {
     expect(sanitizeSpecProps({ style: 'color: red', className: { a: 1 } }, policy)).toEqual({});
   });
 
-  it.each([
+  // React takes a list's indexes for property names: `style="0:color: red"` in server markup, and a
+  // browser's client render throws on `element.style[0] = ...` (see styleProps.ts).
+  it('drops a style that is a list, of declarations or of maps, with or without a policy', () => {
+    const policy = { ...strictSanitizePolicy, allowedProps: ['style'] };
+    for (const style of [['color: red'], [{ color: 'red' }], []]) {
+      expect(sanitizeSpecProps({ style })).toEqual({});
+      expect(sanitizeSpecProps({ style }, policy)).toEqual({});
+    }
+    expect(sanitizeSpecProps({ style: { color: 'red' } }, policy)).toEqual({ style: { color: 'red' } });
+  });
+
+  const WRONG_TYPES: Array<[string]> = [
     ['Text:\n  style: "color: red"\n  text: hi'],
     ['Text:\n  style: 12\n  text: hi'],
+    ['Text:\n  style: [color: red]\n  text: hi'],
+    ['Text:\n  style:\n    - color: red\n  text: hi'],
+    ['Card:\n  style: ["color: red"]\n  children:\n    - Text: inside'],
     ['Text:\n  className: {a: 1}\n  text: hi'],
     ['Text:\n  className: [a, b]\n  text: hi'],
     ['Card:\n  className: 7\n  children:\n    - Text: inside'],
-  ])('a fence with %j renders, and so does the rest of the document', (fence) => {
-    const content = `before\n\n\`\`\`vaneui\n${fence}\n\`\`\`\n\nafter`;
-    let html = '';
-    expect(() => {
-      html = renderToStaticMarkup(
-        <Md content={content} parseFrontmatter={parseYamlFrontmatter} components={defaultRegistry} />,
-      );
-    }).not.toThrow();
-    expect(html).toContain('before');
-    expect(html).toContain('after');
-    expect(html).toMatch(/>(hi|inside)</);
+  ];
+  const fenceDocument = (fence: string) => `before\n\n\`\`\`vaneui\n${fence}\n\`\`\`\n\nafter`;
+
+  // At the floor, at the untrusted level, and with a policy that lets `style` and `className` through on purpose.
+  const LEVELS: Array<[string, Partial<MdProps>]> = [
+    ['the floor', {}],
+    ['untrustedPreset', { presets: [untrustedPreset] }],
+    ['a strict policy that allows style and className', { sanitize: { ...strictSanitizePolicy, allowedProps: ['style', 'className'] } }],
+  ];
+
+  describe.each(LEVELS)('%s', (_level, levelProps) => {
+    const props = (fence: string) => ({
+      content: fenceDocument(fence),
+      parseFrontmatter: parseYamlFrontmatter,
+      components: defaultRegistry,
+      ...levelProps,
+    });
+
+    it.each(WRONG_TYPES)('a fence with %j renders, and so does the rest of the document', (fence) => {
+      let html = '';
+      expect(() => {
+        html = renderToStaticMarkup(<Md {...props(fence)} />);
+      }).not.toThrow();
+      expect(html).toContain('before');
+      expect(html).toContain('after');
+      expect(html).toMatch(/>(hi|inside)</);
+      expect(indexedStyles(html)).toEqual([]);
+    });
+
+    describe('in a client render, where a browser throws on a list as a style', () => {
+      browserStyleDeclarations();
+
+      it.each(WRONG_TYPES)('a fence with %j renders, and so does the rest of the document', (fence) => {
+        const { container } = render(<Md {...props(fence)} />);
+        expect(container.textContent).toContain('before');
+        expect(container.textContent).toContain('after');
+        expect(container.textContent).toMatch(/hi|inside/);
+        for (const element of container.querySelectorAll('*')) {
+          expect(indexedStyleKeys(element)).toEqual([]);
+          expect(declarationsOf(element)).not.toHaveProperty('color');
+        }
+      });
+    });
   });
 });
 

@@ -28,9 +28,19 @@ import { prismHighlighter } from '../prism';
 import { shikiHighlighter } from '../shiki';
 import { parseYamlFrontmatter } from '../yaml';
 import { defaultRegistry } from '../registry';
+import Markdoc, { type Config, type Node } from '@markdoc/markdoc';
+import { defaultNodesConfig } from '../config/default-config';
 import { visit, type MdTransform } from '../transform';
 import type { MdProps } from '../types';
 import { alignClass } from './textAlign';
+import {
+  browserStyleDeclarations,
+  declarationsOf,
+  indexedStyleKeys,
+  indexedStyles,
+  STYLES_NOT_A_MAP,
+  styleHook,
+} from './styleProps';
 
 // Code reads left to right in every language. In a right-to-left document the code inherits
 // `direction: rtl`, and the bidi algorithm then moves the punctuation at the ends of a line:
@@ -247,6 +257,113 @@ describe('a theme slot or an attribute does not drop the isolation of inline cod
     expect(codes).toHaveLength(1);
     expect(codes[0].style.getPropertyValue('color')).toBe('rebeccapurple');
     expectIsolatedLtr(codes);
+  });
+});
+
+// A `style` reaches inline code from a `transform` hook or from an app's own `code` node. The code
+// keeps a map of CSS properties, with its isolation after it, and drops anything else (see
+// styleProps.ts): a string or a number made React throw, and a list wrote `0:color: red` into the
+// server markup and threw in a browser's client render, so the document rendered nothing.
+describe('a style on inline code that is not a map is dropped, and the document renders', () => {
+  browserStyleDeclarations();
+
+  const CONTENT = `قبل \`${RTL_CODE}\` بعد`;
+
+  /** An app's own `code` node, whose transform gives the code a style. */
+  const styledCodeNode = (style: unknown) => ({
+    ...defaultNodesConfig.code!,
+    transform: (node: Node, config: Config) =>
+      new Markdoc.Tag('MdCode', { ...node.transformAttributes(config), style }, []),
+  });
+
+  const PATHS: Array<[string, (style: unknown) => Partial<MdProps>]> = [
+    ['a transform hook', (style) => ({ transform: styleHook(style, 'MdCode') })],
+    ["an app's own code node", (style) => ({ config: { nodes: { code: styledCodeNode(style) } } })],
+  ];
+
+  const SERVER_RENDERERS: Array<[string, (props: MdProps) => React.ReactElement]> = [
+    ['<Md>', (props) => <Md {...props} />],
+    ['MdStream', (props) => <MdStream {...props} />],
+  ];
+
+  /** The text around the code is there, and the one inline code reads left to right, isolated. */
+  const expectRendered = (root: ParentNode): HTMLElement => {
+    expect(root.textContent).toContain('قبل');
+    expect(root.textContent).toContain('بعد');
+    const codes = inlineCode(root);
+    expect(codes.map((code) => code.textContent)).toEqual([RTL_CODE]);
+    expectIsolatedLtr(codes);
+    return codes[0];
+  };
+
+  /** Server markup, read back the way a browser reads it under a right-to-left host. */
+  const serverRender = (element: React.ReactElement): HTMLElement => {
+    let html = '';
+    expect(() => {
+      html = renderToStaticMarkup(element);
+    }).not.toThrow();
+    expect(indexedStyles(html)).toEqual([]);
+    const host = document.createElement('div');
+    host.setAttribute('dir', 'rtl');
+    host.innerHTML = html;
+    return host;
+  };
+
+  describe.each(PATHS)('given through %s', (_path, styleProps) => {
+    describe.each(RENDERERS)('%s', (_name, renderMd) => {
+      test.each(STYLES_NOT_A_MAP)('%s: dropped; the code keeps its isolation alone', (_kind, style) => {
+        const { container } = renderRtl(renderMd({ content: CONTENT, ...styleProps(style) }));
+        const code = expectRendered(container);
+        expect(declarationsOf(code)).toEqual({ 'unicode-bidi': 'isolate' });
+        expect(indexedStyleKeys(code)).toEqual([]);
+      });
+
+      test('a map: kept, and its own `unicode-bidi` gives way to the isolation', () => {
+        const style = { color: 'rebeccapurple', unicodeBidi: 'plaintext' };
+        const { container } = renderRtl(renderMd({ content: CONTENT, ...styleProps(style) }));
+        const code = expectRendered(container);
+        expect(declarationsOf(code)).toEqual({ color: 'rebeccapurple', 'unicode-bidi': 'isolate' });
+        expect(indexedStyleKeys(code)).toEqual([]);
+      });
+    });
+
+    describe.each(SERVER_RENDERERS)('server markup of %s', (_name, renderMd) => {
+      test.each(STYLES_NOT_A_MAP)('%s: dropped; the code keeps its isolation alone', (_kind, style) => {
+        const code = expectRendered(serverRender(renderMd({ content: CONTENT, ...styleProps(style) })));
+        expect(code.getAttribute('style')).toMatch(/^unicode-bidi:\s*isolate;?$/);
+        expect(declarationsOf(code)).toEqual({ 'unicode-bidi': 'isolate' });
+      });
+
+      test('a map: kept, with the isolation after it', () => {
+        const style = { color: 'rebeccapurple', unicodeBidi: 'plaintext' };
+        const code = expectRendered(serverRender(renderMd({ content: CONTENT, ...styleProps(style) })));
+        expect(declarationsOf(code)).toEqual({ color: 'rebeccapurple', 'unicode-bidi': 'isolate' });
+      });
+    });
+  });
+
+  test('MdStream, one character at a time, with a list as the style: every step renders the code isolated, and it ends equal to <Md>', () => {
+    const content = INLINE_CODE.map(([, markdown]) => markdown).join('\n\n');
+    const props = { transform: styleHook(['color: red'], 'MdCode'), ...PARTIALS };
+    const { container, rerender } = renderRtl(<MdStream content="" {...props} />);
+    for (let end = 1; end <= content.length; end += 1) {
+      rerender(<MdStream content={content.slice(0, end)} {...props} />);
+      const codes = inlineCode(container);
+      expectIsolatedLtr(codes);
+      for (const code of codes) expect(declarationsOf(code)).toEqual({ 'unicode-bidi': 'isolate' });
+    }
+    expect(inlineCode(container).map((code) => code.textContent)).toEqual(INLINE_CODE.flatMap(([, , expected]) => expected));
+    const expected = renderRtl(<Md content={content} {...props} />).container;
+    expect(container.innerHTML).toBe(expected.innerHTML);
+  });
+
+  test('MdCode rendered on its own, outside <Md>, with a list as the style', () => {
+    // A custom renderer in `config.components` may pass on a style it was given.
+    const element = React.createElement(MdCode as React.FC<Record<string, unknown>>, { style: ['color: red'] }, RTL_CODE);
+    const { container } = renderRtl(element);
+    const [code] = inlineCode(container);
+    expect(declarationsOf(code)).toEqual({ 'unicode-bidi': 'isolate' });
+    expect(indexedStyles(renderToStaticMarkup(element))).toEqual([]);
   });
 });
 

@@ -16,12 +16,24 @@ jest.mock('shiki/core', () => ({
   }),
 }));
 
+import { renderToStaticMarkup } from 'react-dom/server';
 import { Md } from '../components/md';
 import { Md as ClientMd } from '../components/md-client';
 import { MdStream } from '../stream';
 import { prismHighlighter } from '../prism';
 import { shikiHighlighter } from '../shiki';
+import { parseYamlFrontmatter } from '../yaml';
+import { defaultNodesConfig } from '../config/default-config';
 import type { HighlightFn } from '../renderContext';
+import type { MdProps } from '../types';
+import {
+  browserStyleDeclarations,
+  declarationsOf,
+  indexedStyleKeys,
+  indexedStyles,
+  STYLES_NOT_A_MAP,
+  styleHook,
+} from './styleProps';
 
 const fence = (language: string, code = 'const x = 1;') => ['```' + language, code, '```'].join('\n');
 const cardOf = (container: HTMLElement) =>
@@ -104,5 +116,152 @@ describe('the code block card takes the highlighter background', () => {
       <Md content={fence('tsx')} highlight={prismHighlighter()} rendererTheme={{ mdFence: { lg: true } }} />,
     );
     expect(cardOf(container)).toHaveAttribute('data-size', 'lg');
+  });
+});
+
+// A `style` reaches a code block from a `transform` hook, or from an app's own `fence` node that
+// lets the Markdown write one (```js {% style=... %}). The card keeps a map of CSS properties over
+// the highlighter's background, and drops anything else (see styleProps.ts): a string or a number
+// made React throw, and a list wrote `0:color: red` into the server markup and threw in a browser's
+// client render, so the document rendered nothing.
+describe('a style on a code block that is not a map is dropped, and the document renders', () => {
+  browserStyleDeclarations();
+
+  const DRACULA = rgb(themes.dracula.plain.backgroundColor as string);
+
+  interface Block {
+    language: string;
+    code: string;
+    props: Partial<MdProps>;
+    /** The background the card takes from the highlighter, as jsdom reports it. */
+    background?: string;
+  }
+
+  const BLOCKS: Array<[string, Block]> = [
+    ['no highlighter', { language: 'js', code: 'const x = 1;', props: {} }],
+    [
+      'a highlighter with a background',
+      { language: 'tsx', code: 'const x = 1;', props: { highlight: prismHighlighter({ theme: themes.dracula }) }, background: DRACULA },
+    ],
+    ['a vaneui fence without a parser', { language: 'vaneui', code: 'Text: x', props: {} }],
+    [
+      'the code under a vaneui fence that does not parse',
+      { language: 'vaneui', code: 'Text: [a', props: { parseFrontmatter: parseYamlFrontmatter } },
+    ],
+  ];
+
+  /** An app's own `fence` node with a `style` attribute: Markdoc passes the value as the Markdown writes it. */
+  const styledFenceNode = {
+    ...defaultNodesConfig.fence!,
+    attributes: { ...defaultNodesConfig.fence!.attributes, style: { type: Object } },
+  };
+
+  const PATHS: Array<[string, (block: Block, style: unknown) => MdProps]> = [
+    [
+      'a transform hook',
+      ({ language, code, props }, style) => ({
+        ...props,
+        content: ['before', fence(language, code), 'after'].join('\n\n'),
+        transform: styleHook(style, 'MdFence'),
+      }),
+    ],
+    [
+      "an app's own fence node, from the Markdown",
+      ({ language, code, props }, style) => ({
+        ...props,
+        content: ['before', [`\`\`\`${language} {% style=${JSON.stringify(style)} %}`, code, '```'].join('\n'), 'after'].join('\n\n'),
+        config: { nodes: { fence: styledFenceNode } },
+      }),
+    ],
+  ];
+
+  const RENDERERS: Array<[string, (props: MdProps) => React.ReactElement]> = [
+    ['<Md>', (props) => <Md {...props} />],
+    ['the client <Md>', (props) => <ClientMd {...props} />],
+    ['MdStream', (props) => <MdStream {...props} />],
+  ];
+
+  const SERVER_RENDERERS: Array<[string, (props: MdProps) => React.ReactElement]> = [
+    ['<Md>', (props) => <Md {...props} />],
+    ['MdStream', (props) => <MdStream {...props} />],
+  ];
+
+  /** A map of CSS properties, and the declarations the card ends with: the fence's own style wins over the highlighter's background. */
+  const MAPS: Array<[string, Record<string, string>, (block: Block) => Record<string, string>]> = [
+    ['a color', { color: 'red' }, (block) => ({ ...own(block), color: 'red' })],
+    ['a background of its own', { backgroundColor: '#ff0000' }, () => ({ 'background-color': 'rgb(255, 0, 0)' })],
+  ];
+
+  /** The declarations the card has with no style given: the highlighter's background, if any. */
+  const own = (block: Block): Record<string, string> => (block.background ? { 'background-color': block.background } : {});
+
+  /** The text around the block and the code are there; returns the code block's card. */
+  const expectRendered = (root: HTMLElement, block: Block): HTMLElement => {
+    expect(root.textContent).toContain('before');
+    expect(root.textContent).toContain('after');
+    expect(root.querySelector('pre')).toHaveTextContent(block.code);
+    // The code keeps its left-to-right box (direction.test.tsx).
+    expect(root.querySelector('pre')?.closest('[dir]')).toHaveAttribute('dir', 'ltr');
+    const card = cardOf(root);
+    expect(card).toBeTruthy();
+    expect(indexedStyleKeys(card)).toEqual([]);
+    return card;
+  };
+
+  /** Server markup, read back the way a browser reads it. */
+  const serverRender = (element: React.ReactElement): HTMLElement => {
+    let html = '';
+    expect(() => {
+      html = renderToStaticMarkup(element);
+    }).not.toThrow();
+    expect(indexedStyles(html)).toEqual([]);
+    const host = document.createElement('div');
+    host.innerHTML = html;
+    return host;
+  };
+
+  describe.each(PATHS)('given through %s', (_path, propsFor) => {
+    describe.each(BLOCKS)('%s', (_block, block) => {
+      describe.each(RENDERERS)('%s', (_name, renderMd) => {
+        test.each(STYLES_NOT_A_MAP)('%s: dropped', (_kind, style) => {
+          const { container } = render(renderMd(propsFor(block, style)));
+          expect(declarationsOf(expectRendered(container, block))).toEqual(own(block));
+        });
+
+        test.each(MAPS)('a map with %s: kept', (_kind, style, expected) => {
+          const { container } = render(renderMd(propsFor(block, style)));
+          expect(declarationsOf(expectRendered(container, block))).toEqual(expected(block));
+        });
+      });
+
+      describe.each(SERVER_RENDERERS)('server markup of %s', (_name, renderMd) => {
+        test.each(STYLES_NOT_A_MAP)('%s: dropped', (_kind, style) => {
+          const card = expectRendered(serverRender(renderMd(propsFor(block, style))), block);
+          expect(declarationsOf(card)).toEqual(own(block));
+        });
+
+        test.each(MAPS)('a map with %s: kept', (_kind, style, expected) => {
+          const card = expectRendered(serverRender(renderMd(propsFor(block, style))), block);
+          expect(declarationsOf(card)).toEqual(expected(block));
+        });
+      });
+    });
+  });
+
+  test('MdStream, one character at a time, with a list as the style: every step renders each card on the highlighter background alone, and it ends equal to <Md>', () => {
+    const content = ['before', fence('tsx'), 'between', fence('js', 'let y = 2;'), 'after'].join('\n\n');
+    const props = { highlight: prismHighlighter({ theme: themes.dracula }), transform: styleHook(['color: red'], 'MdFence') };
+    const { container, rerender } = render(<MdStream content="" {...props} />);
+    for (let end = 1; end <= content.length; end += 1) {
+      rerender(<MdStream content={content.slice(0, end)} {...props} />);
+      for (const pre of container.querySelectorAll('pre')) {
+        const card = pre.closest('.vane-card') as HTMLElement;
+        expect(indexedStyleKeys(card)).toEqual([]);
+        expect(declarationsOf(card)).toEqual({ 'background-color': DRACULA });
+      }
+    }
+    expect(container.querySelectorAll('pre')).toHaveLength(2);
+    const expected = render(<Md content={content} {...props} />).container;
+    expect(container.innerHTML).toBe(expected.innerHTML);
   });
 });
