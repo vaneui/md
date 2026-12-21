@@ -11,6 +11,7 @@ import { parseMarkdown } from '../tags';
 import { headingAnchors, visit, type MdTransform } from '../transform';
 import { untrustedPreset } from '../preset';
 import { parseYamlFrontmatter } from '../yaml';
+import { defaultTheme } from '@vaneui/ui';
 import type { MdProps } from '../types';
 
 // Markdoc passes the value of a tag attribute as it is written, whatever its type: the schema's
@@ -635,5 +636,165 @@ describe("an attribute value React cannot write, given to any renderer by a tran
     expect(container.querySelector('a')).toHaveAttribute('href', '/given');
     expect(container.querySelector('img')).toHaveAttribute('src', '/given');
     expect(container.querySelector('h1')).toHaveAttribute('id', '/given');
+  });
+});
+
+// A transform hook can give a renderer a `theme` too. Every built-in renderer but the line breaks and
+// `MdInline` renders a `@vaneui/ui` component, which takes a `theme` prop in place of the theme of
+// its `ThemeProvider` and calls its `getComponentConfig` method. A `theme` that is anything else (a
+// string such as `"dark"`, a number, a boolean, `null`, `undefined`, a function) reached the component
+// as it was, which threw "theme.getComponentConfig is not a function", so the whole document
+// rendered nothing; a map or a list was dropped already, as plain data. Such a `theme` is dropped, and
+// the document renders as without it. A component theme (an object with a `getComponentConfig`
+// method) is the one value the component can render through, so it is kept.
+
+/** Every built-in renderer, by the name a transform hook gives its tag. */
+const BUILT_IN_RENDERERS = Object.keys(defaultComponents);
+
+/** Built-in renderers that render no element of their own: they ignore their props. */
+const NO_ELEMENT = ['MdHardbreak', 'MdSoftbreak'];
+
+/**
+ * A paragraph of the built-in renderers no default node renders (`MdText`, `MdInline`) and both line
+ * breaks, added by the hook after the last paragraph, so the hook reaches every built-in renderer.
+ */
+const extraParagraph = () =>
+  new Markdoc.Tag('MdParagraph', {}, [
+    new Markdoc.Tag('MdText', {}, ['Text tag']),
+    new Markdoc.Tag('MdSoftbreak', {}, []),
+    new Markdoc.Tag('MdInline', {}, ['Inline tag']),
+    new Markdoc.Tag('MdHardbreak', {}, []),
+    'Last words.',
+  ]);
+
+/** A hook that adds `extraParagraph`, then gives the tags of the renderers named the `theme` passed (none when no value is passed). */
+const themeHook = (names: readonly string[], ...theme: [unknown?]): MdTransform => (tree) => {
+  if (!Array.isArray(tree) && Markdoc.Tag.isTag(tree)) tree.children.push(extraParagraph());
+  visit(tree, (tag) => names.includes(tag.name), (tag) => {
+    if (theme.length > 0) tag.attributes.theme = theme[0];
+  });
+  return tree;
+};
+
+/** `theme` values that are no component theme. */
+const NOT_A_THEME: ReadonlyArray<[string, unknown]> = [
+  ['a string', 'dark'],
+  ['an empty string', ''],
+  ['a number', 1],
+  ['zero', 0],
+  ['true', true],
+  ['false', false],
+  ['null', null],
+  ['undefined', undefined],
+  ['a function', () => 'dark'],
+  ['a map (dropped before the change too, as plain data)', { a: 1 }],
+  ['a list (dropped before the change too, as plain data)', ['dark']],
+  ['a map whose getComponentConfig is not a function (dropped before the change too)', { getComponentConfig: 'dark' }],
+];
+
+describe('a theme a transform hook gives a built-in renderer, that is no component theme', () => {
+  failOnConsoleError();
+
+  test('the hook reaches every built-in renderer', () => {
+    const reached = new Set<string>();
+    const transform: MdTransform = (tree) => {
+      const hooked = themeHook([])(tree);
+      visit(hooked, () => true, (tag) => {
+        reached.add(tag.name);
+      });
+      return hooked;
+    };
+    const { container } = render(<Md content={HOOK_DOCUMENT} transform={transform} />);
+    expect([...reached].filter((name) => BUILT_IN_RENDERERS.includes(name)).sort()).toEqual([...BUILT_IN_RENDERERS].sort());
+    expect(container.textContent).toContain('Text tag Inline tag');
+    expect(container.textContent).toContain('Last words.');
+  });
+
+  describe.each(CLIENT_RENDERERS)('%s', (_name, renderMd) => {
+    test.each(NOT_A_THEME)('%s, on every built-in renderer: dropped; the document renders as without it', (_kind, value) => {
+      const expected = clientHtml(renderMd({ content: HOOK_DOCUMENT, transform: themeHook(BUILT_IN_RENDERERS) }));
+      expect(clientHtml(renderMd({ content: HOOK_DOCUMENT, transform: themeHook(BUILT_IN_RENDERERS, value) }))).toBe(expected);
+    });
+  });
+
+  describe.each([...SERVER_RENDERERS, ['the client <Md>', (props: MdProps) => <ClientMd {...props} />] as [string, (props: MdProps) => React.ReactElement]])(
+    'server markup of %s',
+    (_name, renderMd) => {
+      test.each(NOT_A_THEME)('%s, on every built-in renderer: dropped; the document renders as without it', (_kind, value) => {
+        const expected = serverHtml(renderMd({ content: HOOK_DOCUMENT, transform: themeHook(BUILT_IN_RENDERERS) }));
+        expect(serverHtml(renderMd({ content: HOOK_DOCUMENT, transform: themeHook(BUILT_IN_RENDERERS, value) }))).toBe(expected);
+      });
+    },
+  );
+
+  // Renderer by renderer, so each one is shown to drop it on its own.
+  test.each(BUILT_IN_RENDERERS.filter((name) => !NO_ELEMENT.includes(name)))(
+    '%s alone, given the string "dark": dropped; the document renders as without it (client and server markup)',
+    (name) => {
+      expect(clientHtml(<Md content={HOOK_DOCUMENT} transform={themeHook([name], 'dark')} />)).toBe(
+        clientHtml(<Md content={HOOK_DOCUMENT} transform={themeHook([name])} />),
+      );
+      expect(serverHtml(<Md content={HOOK_DOCUMENT} transform={themeHook([name], 'dark')} />)).toBe(
+        serverHtml(<Md content={HOOK_DOCUMENT} transform={themeHook([name])} />),
+      );
+    },
+  );
+
+  test.each(NO_ELEMENT)('%s alone, given the string "dark": renders as without it, as before (passes before the change)', (name) => {
+    expect(serverHtml(<Md content={HOOK_DOCUMENT} transform={themeHook([name], 'dark')} />)).toBe(
+      serverHtml(<Md content={HOOK_DOCUMENT} transform={themeHook([name])} />),
+    );
+  });
+
+  /**
+   * Whether two rendered documents are the same DOM: the same elements, text and attribute values,
+   * ids from `useId` aside, in any attribute order (an element MdStream keeps from an earlier step
+   * gets an attribute added later at the end of its list).
+   */
+  const sameDom = (received: HTMLElement, expected: HTMLElement): boolean => {
+    const normalized = (root: HTMLElement) => {
+      const copy = root.cloneNode(true) as HTMLElement;
+      for (const element of [copy, ...copy.querySelectorAll('*')]) {
+        for (const attribute of [...element.attributes]) element.setAttribute(attribute.name, normalize(attribute.value));
+      }
+      return copy;
+    };
+    return normalized(received).isEqualNode(normalized(expected));
+  };
+
+  test('MdStream, one character at a time, with the string "dark" on every renderer: every step renders as <Md> without it', () => {
+    const transform = themeHook(BUILT_IN_RENDERERS, 'dark');
+    const plain = themeHook(BUILT_IN_RENDERERS);
+    const { container, rerender } = render(<MdStream content="" transform={transform} />);
+    const differing: number[] = [];
+    for (let end = 1; end <= HOOK_DOCUMENT.length; end += 1) {
+      act(() => rerender(<MdStream content={HOOK_DOCUMENT.slice(0, end)} transform={transform} />));
+      const reference = render(<Md content={HOOK_DOCUMENT.slice(0, end)} transform={plain} />);
+      if (!sameDom(container, reference.container)) differing.push(end);
+      reference.unmount();
+    }
+    expect(differing).toEqual([]);
+    expect(container.textContent).toContain('The end.');
+    expect(container.textContent).toContain('Last words.');
+  });
+});
+
+describe('a component theme a transform hook gives a built-in renderer', () => {
+  failOnConsoleError();
+
+  /** A component theme: renders through the paragraph's own theme and adds a class. */
+  const componentTheme = {
+    getComponentConfig: (props: Record<string, unknown>) => {
+      const config = defaultTheme.text.getComponentConfig(props);
+      return { ...config, finalClasses: `${config.finalClasses} hook-theme` };
+    },
+  };
+
+  test.each([...CLIENT_RENDERERS])('%s: kept; the element renders through it (the map was dropped before the change)', (_name, renderMd) => {
+    const { container, unmount } = render(renderMd({ content: HOOK_DOCUMENT, transform: themeHook(['MdParagraph'], componentTheme) }));
+    const paragraph = [...container.querySelectorAll('p')].find((p) => p.textContent?.includes('The end.'));
+    expect(paragraph).toHaveClass('hook-theme');
+    expect(container.textContent).toContain('Last words.');
+    unmount();
   });
 });

@@ -175,6 +175,126 @@ describe('controls: label cells that are text render as before (passes before th
   });
 });
 
+// A chart reads the cell of its label column from each row by name (`row[x]`). The entry copied the
+// rows into plain maps, so a label column named after a property every map inherits read the
+// inherited value in a row without a cell of its own: `x: constructor` labelled that row
+// `function Object() { [native code] }` (on the axis, in the hidden data table, as a ScatterChart's
+// point label or legend group, as a Heatmap's row label), `toString`, `hasOwnProperty` and `valueOf`
+// the source text of those functions, and `__proto__` `[object Object]`. Only a row's own cells
+// count: such a row has an empty label, as in a column with any other name, the rows with a cell of
+// their own in that column keep it, and the chart and the document render.
+
+/**
+ * Names of properties every map inherits, as the name of a chart's label column, and whether the
+ * rows hold cells of their own in that column. A row with an own `toString` cell is a map the floor
+ * drops as a value that cannot be turned into text (`'' + {toString: "Feb"}` throws), and an own
+ * `__proto__` cell is left out when the rows are copied, so those two columns hold no own cells here.
+ */
+const INHERITED_NAMES: ReadonlyArray<[name: string, ownCells: boolean]> = [
+  ['constructor', true],
+  ['hasOwnProperty', true],
+  ['valueOf', true],
+  ['toString', false],
+  ['__proto__', false],
+];
+
+/** `name` with its first letter replaced by `z`: a column name no map inherits, which the chart writes the same way. */
+const ownNameFor = (name: string): string => name.replace(/[a-z]/i, (letter) => (letter === letter.toUpperCase() ? 'Z' : 'z'));
+
+/**
+ * Markup with every form of the column name the chart writes (as it is, and as words: `has own
+ * property`, `Has own property`) turned into the form of `ownNameFor(name)`.
+ */
+const renamed = (html: string, name: string): string => {
+  const words = name.split(/_+|(?=[A-Z])/).filter(Boolean);
+  const pattern = new RegExp(`_*${words.join('[\\s_-]*')}_*`, 'gi');
+  return html.replace(pattern, (match) => ownNameFor(match));
+};
+
+/** A payload's fence without the first row's label cell, its label column named `name`, the other rows' cells kept or left out. */
+const withColumnNamed = (payload: ChartCellPayload, name: string, ownCells: boolean): string => {
+  const yaml = ownCells ? payload.without : payload.without.replace(new RegExp(`\\b${payload.column}: [^,}]+, ?`, 'g'), '');
+  return yaml.replace(new RegExp(`\\b${payload.column}\\b`, 'g'), name);
+};
+
+/** Text an inherited property leaves behind when a chart writes it as a label. */
+const INHERITED_JUNK = /\[native code\]|function \w*\s*\(|\[object /;
+
+const INHERITED_CASES = CHART_CELL_PAYLOADS.flatMap((payload) =>
+  INHERITED_NAMES.map(([name, ownCells]) => [payload.name, name, ownCells ? 'its other rows holding their own cells' : 'no row holding an own cell', payload, ownCells] as const),
+);
+
+describe.each(LEVELS)('a chart label column named after an inherited property, at %s', (level, levelProps) => {
+  failOnConsoleError();
+
+  test('the payloads name their label column in the YAML, and the column can be emptied', () => {
+    for (const payload of CHART_CELL_PAYLOADS) {
+      for (const ownCells of [true, false]) {
+        const yaml = withColumnNamed(payload, 'nolabel', ownCells);
+        expect(yaml).not.toMatch(new RegExp(`\\b${payload.column}\\b`));
+        expect(yaml.split('nolabel').length - 1).toBe(ownCells ? 1 + payload.labels.length : 1);
+      }
+    }
+    expect(INHERITED_NAMES.map(([name]) => renamed(name, name))).toEqual(INHERITED_NAMES.map(([name]) => ownNameFor(name)));
+  });
+
+  describe.each(CLIENT_RENDERERS)('%s', (renderer, renderMd) => {
+    test.each(INHERITED_CASES)('%s, named %s, %s: a row without its own cell has an empty label, and the chart and the document render', (_name, name, _cells, payload, ownCells) => {
+      const props = { ...base, ...levelProps };
+      const html = clientHtml(renderMd({ ...props, content: documentWith(withColumnNamed(payload, name, ownCells)) }));
+      expect(html).not.toMatch(INHERITED_JUNK);
+      const expected = expectedHtml(`inherited client ${level} ${renderer} ${payload.name} ${name} ${ownCells}`, () =>
+        clientHtml(renderMd({ ...props, content: documentWith(withColumnNamed(payload, ownNameFor(name), ownCells)) })),
+      );
+      expect(renamed(html, name)).toBe(expected);
+      if (!ownCells) return;
+      const { container, unmount } = render(renderMd({ ...props, content: documentWith(withColumnNamed(payload, name, ownCells)) }));
+      for (const label of payload.labels) expect(container.textContent).toContain(label);
+      unmount();
+    });
+  });
+
+  describe.each(SERVER_RENDERERS)('server markup of %s', (renderer, renderMd) => {
+    test.each(INHERITED_CASES)('%s, named %s, %s: a row without its own cell has an empty label, and the chart and the document render', (_name, name, _cells, payload, ownCells) => {
+      const props = { ...base, ...levelProps };
+      const html = serverHtml(renderMd({ ...props, content: documentWith(withColumnNamed(payload, name, ownCells)) }));
+      expect(html).not.toMatch(INHERITED_JUNK);
+      if (ownCells) for (const label of payload.labels) expect(html).toContain(label);
+      const expected = expectedHtml(`inherited server ${level} ${renderer} ${payload.name} ${name} ${ownCells}`, () =>
+        serverHtml(renderMd({ ...props, content: documentWith(withColumnNamed(payload, ownNameFor(name), ownCells)) })),
+      );
+      expect(renamed(html, name)).toBe(expected);
+    });
+  });
+});
+
+describe('MdStream, chart fences whose label column is named after an inherited property, streamed one character at a time', () => {
+  failOnConsoleError();
+
+  /** Every payload's fence, its label column named `name`, with a paragraph between them. */
+  const inheritedDocument = (name: string): string =>
+    ['Before.', ...CHART_CELL_PAYLOADS.flatMap((payload) => [fence(withColumnNamed(payload, name, true)), `After ${payload.name}.`]), 'After the fence.'].join('\n\n');
+
+  test.each([
+    ['the floor', 'constructor', {}],
+    ['the README setup for untrusted charts', 'valueOf', { sanitize: STRICT_WITH_CHARTS }],
+  ] as const)('at %s, named %s: no step shows an inherited value or an error, and it ends equal to <Md>', (_level, name, levelProps) => {
+    const props = { ...base, ...levelProps };
+    const content = inheritedDocument(name);
+    const { container, rerender } = render(<MdStream {...props} content="" />);
+    const wrong: Array<[number, string]> = [];
+    for (let end = 1; end <= content.length; end++) {
+      act(() => rerender(<MdStream {...props} content={content.slice(0, end)} />));
+      if (INHERITED_JUNK.test(container.innerHTML) || ERROR_TEXT.test(container.textContent ?? '')) {
+        wrong.push([end, JSON.stringify(content.slice(0, end).split('\n').pop())]);
+      }
+    }
+    expect(wrong).toEqual([]);
+    for (const payload of CHART_CELL_PAYLOADS) for (const label of payload.labels) expect(container.textContent).toContain(label);
+    sameDom(container, clientDom(<Md {...props} content={content} />));
+  });
+});
+
 // A chart names itself with its `aria-label` (the label of its plot and the caption of its data
 // table). At the floor a map reached the chart as it was given: the caption threw "Objects are not
 // valid as a React child" on nine charts, and the other three wrote `aria-label="[object Object]"`.
@@ -231,10 +351,12 @@ describe.each(LEVELS)("a chart's aria-label that is not text, at %s", (_level, l
 // checks `format` with `Intl.NumberFormat` and drops options it rejects, but passed `xFormat` on as
 // it came, so at the floor `xFormat: {style: currency}` threw "Currency code is required with
 // currency style" and a currency holding `{toString: 1}` threw "Cannot convert object to primitive
-// value": the whole document rendered nothing. The strict policy drops `xFormat` (it is not in
-// `chartFenceProps`).
+// value": the whole document rendered nothing. `xFormat` is checked like `format` now, and it is in
+// `chartFenceProps`, so the README setup for untrusted charts keeps it as well: there too a valid
+// one formats the x axis and one `Intl.NumberFormat` rejects is dropped. Before, the strict policy
+// dropped every `xFormat` as an unknown prop, valid or not.
 
-describe.each(LEVELS)("a ScatterChart's xFormat that Intl.NumberFormat rejects, at %s", (_level, levelProps) => {
+describe.each(LEVELS)("a ScatterChart's xFormat, checked like format, at %s", (_level, levelProps) => {
   failOnConsoleError();
 
   const scatter = (extra: string) =>
@@ -253,12 +375,23 @@ describe.each(LEVELS)("a ScatterChart's xFormat that Intl.NumberFormat rejects, 
     expect(serverHtml(<Md {...props} content={documentWith(scatter(line))} />)).toBe(serverHtml(<Md {...props} content={documentWith(scatter(''))} />));
   });
 
-  if (Object.keys(levelProps).length === 0) {
-    test('options Intl.NumberFormat accepts format the x axis, as before (passes before the change)', () => {
-      const { container } = render(<Md {...base} content={documentWith(scatter('  xFormat: {style: percent}\n'))} />);
-      expect(tableRows(container)[0]).toEqual(['25%', '1,100']);
-    });
-  }
+  test(`options Intl.NumberFormat accepts are kept and format the x axis (${
+    Object.keys(levelProps).length === 0 ? 'passes before the change' : 'the strict policy dropped xFormat before the change'
+  })`, () => {
+    const content = documentWith(scatter('  xFormat: {style: percent}\n'));
+    const { container } = render(<Md {...base} {...levelProps} content={content} />);
+    expect(tableRows(container)[0]).toEqual(['25%', '1,100']);
+    const host = document.createElement('div');
+    host.innerHTML = serverHtml(<Md {...base} {...levelProps} content={content} />);
+    expect(tableRows(host)[0]).toEqual(['25%', '1,100']);
+  });
+
+  test('an xFormat that is rejected leaves the x axis as without one, while a valid one changes it', () => {
+    const props = { ...base, ...levelProps };
+    const without = serverHtml(<Md {...props} content={documentWith(scatter(''))} />);
+    expect(serverHtml(<Md {...props} content={documentWith(scatter('  xFormat: {style: bananas}\n'))} />)).toBe(without);
+    expect(serverHtml(<Md {...props} content={documentWith(scatter('  xFormat: {style: percent}\n'))} />)).not.toBe(without);
+  });
 });
 
 // The rest of the text a chart writes comes from props the entry checks already: series, bar, line
