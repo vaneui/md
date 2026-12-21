@@ -8,6 +8,34 @@ the release commit.
 
 ## Unreleased
 
+### Security
+
+- An attribute value React cannot write no longer stops a document from rendering or writes junk
+  into it. Markdoc passes an annotation's value as it is written, whatever type the node declares,
+  so plain Markdown such as `# Heading {% id={toString: 1} %}`, `| c {% colspan={toString: 1} %} |`
+  or `| Head {% width={toString: 1} %} |` made React throw, and the whole document rendered
+  nothing, with the default config and under `untrustedPreset` alike; so did a frontmatter variable
+  that holds such a map (`{% id=$markdoc.frontmatter.x %}`). Other maps and lists were written as
+  junk (`id="[object Object]"`, `id="1,2"`, `width:[object Object]`), NaN and Infinity as `NaN` and
+  `Infinity`, a code block's `content` that is not text made React throw and a `language` that is
+  not text was written as `Code, [object Object]`, and a boolean `id`, `colspan` or `rowspan` made
+  React log an error. Such a value is now dropped, and the node renders as it does without it: on
+  every built-in renderer, also when a `transform` hook sets it (`href`, `src`, `alt`, `title`,
+  `content` and the others); a code block whose `content` is not text shows its own body, and one
+  whose `language` is not text has no language. `headingAnchors` gives a heading whose id is not
+  text an id made from its text; it kept the value, and with `link: true` threw on a map whose
+  `toString` is not a function and linked other maps to `#[object Object]`. It now also counts an
+  id that is a number (`{% id=12 %}`, `{% id=0 %}`) as the heading's own id, which repeats avoid,
+  where it ignored it, or replaced 0 with a slug. A string or a finite number is written as before.
+- A `vaneui` fence prop whose value cannot be turned into text no longer stops the document. At the
+  floor (no sanitize policy) a prop such as `title: {toString: 1}` or `aria-label: [{toString: 1}]`
+  reached the component, React threw on it, and the whole document rendered nothing. An `id` that
+  holds one made the element's key throw, so the fence rendered as a `vaneui spec parse error` card
+  with its YAML, under `untrustedPreset` too, and siblings whose ids were other maps shared one key.
+  The floor now drops a value that cannot be turned into text, read without calling any function it
+  holds, and keeps plain maps and lists, which an app's own registry components take. An `id` keys
+  the element and reaches the component only when it is a string or a finite number.
+
 ### Changed
 
 - A `style` in a `rendererTheme` slot no longer reaches the element. A slot holds the boolean
@@ -53,12 +81,6 @@ the release commit.
   a string, a finite number, a boolean, `null` and `undefined` are kept as React writes them. A map
   without a prototype, which made React's client render throw, is kept as a copy, and the map given
   is never changed.
-- A table header width that is not a string or a number no longer stops a document from rendering.
-  The default `th` node reads `width` as text, but a value of another type still reached the cell:
-  `| Head {% width={toString: 1} %} |` in plain Markdown made React throw, so the whole document
-  failed to render, with the default config and under `untrustedPreset` alike, and `{% width={a: 1} %}`
-  wrote `width:[object Object]` into the server markup. Such a width, from the Markdown or from a
-  `transform` hook (also NaN or Infinity), is now dropped; a string or a finite number is kept.
 
 ## 1.7.0
 

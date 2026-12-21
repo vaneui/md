@@ -7,6 +7,7 @@ import { MdError } from "./errors/MdError";
 import { mergePresets, applyPresetProps } from "../preset";
 import { defaultRendererTheme, mergeRendererTheme, type MdRendererTheme } from "../rendererTheme";
 import type { MdRenderContext } from "../renderContext";
+import { writableProps } from "../attributeValue";
 
 // Only the package's own renderers receive `mdContext`, so custom components never see an unknown prop.
 const builtInRenderers = new Set<unknown>(Object.values(defaultComponents));
@@ -26,13 +27,17 @@ export function isPlainData(child: unknown): boolean {
 }
 
 // The React object Markdoc renders with: adds `mdContext` to built-in renderers, keeping their component types stable,
-// and drops children React cannot render.
+// and drops children React cannot render. A built-in renderer's props lose the attribute values React cannot write
+// (`writableProps`): Markdoc passes an attribute as it is written, whatever its type (`{% id={toString: 1} %}`, a
+// frontmatter variable holding a map, a list, NaN or Infinity), and a `transform` hook can set any value. React threw
+// on a map whose `toString` is not a function, so the whole document rendered nothing, and wrote other maps and lists
+// as junk (`id="[object Object]"`). `mdContext` is added after, so a renderer that forwards it still shows in the DOM.
 const reactWith = (mdContext: MdRenderContext) => ({
   Fragment: React.Fragment,
   createElement: ((type: React.ElementType, props: Record<string, unknown> | null, ...children: React.ReactNode[]) =>
     React.createElement(
       type,
-      builtInRenderers.has(type) ? { ...props, mdContext } : props,
+      builtInRenderers.has(type) ? { ...(props ? writableProps(props) : props), mdContext } : props,
       ...(children.some(isPlainData) ? children.map((child) => (isPlainData(child) ? null : child)) : children),
     )) as typeof React.createElement,
 });

@@ -2,6 +2,7 @@ import React from "react";
 import { Th } from "@vaneui/ui";
 import { rendererThemeOf, type MdRenderContext, type MdRendererBaseProps } from "../../renderContext";
 import { styleMap } from "../../styleMap";
+import { attributeValue } from "../../attributeValue";
 
 // Markdown column alignment -> VaneUI text-align prop (Th defaults to textStart, the
 // reading-direction start, since @vaneui/ui 1.14.0).
@@ -15,9 +16,8 @@ const alignProps = (align?: string) =>
 // React makes text of a width that is not a string or a number: `{% width={toString: 1} %}` made it
 // throw, so the whole document failed to render (under `untrustedPreset` too), and `{a: 1}` or
 // Infinity were written as junk (`width:[object Object]`, `Infinitypx`). Only a string or a finite
-// number is kept; an empty string and 0 still set no width, as before.
-const columnWidth = (width: unknown): string | number | undefined =>
-  typeof width === "string" || (typeof width === "number" && Number.isFinite(width)) ? width || undefined : undefined;
+// number is kept (`attributeValue`); an empty string and 0 still set no width, as before.
+const columnWidth = (width: unknown): string | number | undefined => attributeValue(width) || undefined;
 
 export const MdTh: React.FC<MdRendererBaseProps> = (props) => {
   const { children, align, width, mdContext, style, ...rest } = props as {

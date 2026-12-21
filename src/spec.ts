@@ -3,13 +3,16 @@ import { ComponentKeys } from "@vaneui/ui";
 import type { SanitizePolicy } from "./sanitize";
 import { MAX_SPEC_DEPTH, registeredComponent } from "./specComponent";
 import { styleMap } from "./styleMap";
+import { attributeValue } from "./attributeValue";
 
 export interface ComponentSpec {
   component: string;
   /**
    * Stable node identity. When present it's used as the React key (so an
    * editor can reorder/add/remove nodes without remounting subtrees), and it
-   * is ALSO passed through to the component as an `id` prop.
+   * is ALSO passed through to the component as an `id` prop. Only a string or
+   * a finite number counts: any other value (a map, a list, a boolean) is
+   * dropped, and the node is keyed by its position.
    */
   id?: string | number;
   text?: string;
@@ -30,8 +33,11 @@ const SHORTHAND_HEAD = /^[A-Z]/;
 //    prop are dropped in any spelling; URL-bearing props must not carry a
 //    script-executing protocol, read the way a browser reads the URL; `rel`
 //    loses the `opener` keyword, which would hand a page opened in a new tab
-//    this window. Every other prop passes, because an app's own registry
-//    components take props this package cannot know.
+//    this window; a value that cannot be turned into text (a map whose
+//    `toString` is not a function, or a list holding one) is dropped, since
+//    React throws on it. Every other prop passes, plain maps and lists
+//    included, because an app's own registry components take props this
+//    package cannot know.
 // 2. Allow-list mode (`SanitizePolicy.knownPropsOnly`, on in
 //    `strictSanitizePolicy`) for untrusted content: only known props pass.
 
@@ -205,6 +211,59 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
+/** How deep the floor follows lists inside lists. A deeper list is dropped: turning it into text runs out of stack. */
+const MAX_TEXT_DEPTH = 100;
+
+/** A property as JavaScript finds it on `target` or its prototypes, read without running a getter. */
+function propertyOf(target: object, key: PropertyKey): PropertyDescriptor | undefined {
+  for (let owner: object | null = target; owner !== null; owner = Object.getPrototypeOf(owner) as object | null) {
+    const descriptor = Object.getOwnPropertyDescriptor(owner, key);
+    if (descriptor) return descriptor;
+  }
+  return undefined;
+}
+
+/**
+ * Whether turning `value` into text would throw, the way React writes an attribute (`'' + value`)
+ * and a list writes its items: a symbol, a map whose `toString` (and `valueOf`) is not a function
+ * (`{toString: 1}`, `{toString: null}`), a map without a prototype, and a list holding one of
+ * these. React threw "Cannot convert object to primitive value" on such a prop, on the server and
+ * in a client render, so the whole document rendered nothing. Plain data (the maps and lists a
+ * YAML parser gives) is read from its properties without calling any function it holds: the
+ * built-in conversions of maps and lists are known, and a function of the value's own, a getter or
+ * a class instance is not called and counts as text. A list nested deeper than `MAX_TEXT_DEPTH`
+ * counts as throwing; a list that holds itself does not (it is written as empty text).
+ */
+function throwsAsText(value: unknown, hint: "default" | "string" = "default", depth = 0, seen = new Set<object>()): boolean {
+  if (typeof value === "symbol") return true;
+  if (typeof value !== "object" || value === null || !(Array.isArray(value) || isPlainObject(value))) return false;
+  if (seen.has(value)) return false;
+  if (depth > MAX_TEXT_DEPTH) return true;
+  seen.add(value);
+  // JavaScript tries `Symbol.toPrimitive`, then `valueOf` and `toString` (`toString` first for a
+  // list's items), and throws when none of them is a function that gives a primitive.
+  const exotic = propertyOf(value, Symbol.toPrimitive);
+  if (exotic !== undefined && !("value" in exotic)) return false;
+  if (exotic?.value != null) return typeof exotic.value !== "function";
+  for (const name of hint === "string" ? ["toString", "valueOf"] : ["valueOf", "toString"]) {
+    const method = propertyOf(value, name);
+    if (method === undefined) continue;
+    if (!("value" in method)) return false;
+    if (typeof method.value !== "function" || method.value === Object.prototype.valueOf) continue;
+    if (method.value !== Array.prototype.toString || !Array.isArray(value)) return false;
+    // A list's text joins the text of its items.
+    const join = propertyOf(value, "join");
+    if (join === undefined || !("value" in join) || join.value !== Array.prototype.join) return false;
+    for (const key of Object.keys(value)) {
+      if (!/^(?:0|[1-9]\d*)$/.test(key)) continue;
+      const item = Object.getOwnPropertyDescriptor(value, key);
+      if (item && "value" in item && item.value != null && throwsAsText(item.value, "string", depth + 1, seen)) return true;
+    }
+    return false;
+  }
+  return true;
+}
+
 /**
  * `className` as the text components read: a string as it is, a list joined
  * by spaces (its strings and numbers), anything else `undefined`.
@@ -242,7 +301,9 @@ function relValue(value: unknown): unknown {
 /**
  * The props of a `vaneui`-fence component that may reach it. Applies the
  * always-on floor, then the optional `policy` (see `SanitizePolicy`). Returns
- * a new object; `tag` comes back as a lower-case element name. `style` passes
+ * a new object; `tag` comes back as a lower-case element name. A value that
+ * cannot be turned into text (a map whose `toString` is not a function, or a
+ * list holding one) is dropped; plain maps and lists pass. `style` passes
  * only as a plain object and `className` only as text (a list is joined), since
  * React throws on any other `style` and the components split `className`. A
  * `style` comes back as a new map without the declarations React cannot set or
@@ -265,6 +326,8 @@ export function sanitizeSpecProps(
       continue;
     }
     if (allowListMode && !isKnownProp(key, value, policy)) continue;
+    // `style` and `className` are read below, never turned into text as they are.
+    if (key !== "style" && key !== "className" && throwsAsText(value)) continue;
     const name = normalizeName(key);
     if (URL_PROPS.has(name) && !isSafeUrlValue(name, value, policy)) continue;
     if (key === "style") {
@@ -356,6 +419,11 @@ export function renderSpec(
 
   const { component: _ignored, text, children, ...props } = obj;
   void _ignored;
+  // Only a string or a finite number is an id: anything else is neither the key nor passed on. A
+  // map whose `toString` is not a function made the key throw, so the fence rendered as an error
+  // card, and other maps and lists gave sibling nodes the same key (`[object Object]`).
+  const id = attributeValue(props.id);
+  if (id === undefined) delete props.id;
   const safeProps = sanitizeSpecProps(props, sanitize);
 
   let resolvedChildren: React.ReactNode = null;
@@ -372,7 +440,7 @@ export function renderSpec(
   // Prefer the spec's own stable id as the React key; fall back to the
   // positional key supplied by the parent. `id` stays in `props`, so the
   // rendered component still receives it unless the policy drops it.
-  const reactKey = obj.id != null ? String(obj.id) : key;
+  const reactKey = id !== undefined ? String(id) : key;
   return React.createElement(Component, { ...safeProps, key: reactKey }, resolvedChildren);
 }
 

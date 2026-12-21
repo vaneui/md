@@ -484,8 +484,10 @@ With or without a policy, a fence cannot run script or inject markup:
 - `javascript:`, `vbscript:` and non-image `data:` URLs are dropped from every URL-bearing prop (`href`, `src`, `srcSet`, `poster`, `action`, `formAction`, `xlinkHref`, `ping`, `cite`, `background`, `data` and the like). The scheme is read the way a browser reads it, ignoring control characters and whitespace, so `java<Tab>script:` is caught too.
 - `style` passes only as a map and `className` only as text (a list is joined with spaces), so a fence such as `style: "color: red"` cannot stop the render.
 - `rel` loses the `opener` keyword, in any case. A link that opens in a new tab with `rel: opener` would give the opened page a handle on the reader's tab, which it could send to another address.
+- A value that cannot be turned into text is dropped: a map whose `toString` is not a function (`title: {toString: 1}`), a list holding one, and a list nested more than 100 deep. React throws on such a value, which stopped the whole document from rendering. The check reads the value and never calls a function it holds.
+- An `id` keys the component's element only when it is a string or a number. Any other `id` (a map, a list, a boolean) is neither the key nor passed to the component, at every level.
 
-Every other prop passes at this level, including `className`, `id`, `style` objects and the props of your own registry components. That suits documents you write yourself. It is not enough for content from users or a model: a fence can still restyle or reposition a component, set ids, and pass any prop a registry component accepts.
+Every other prop passes at this level, including `className`, `id`, `style` objects, plain maps and lists (`config: {dense: true}`, a chart's `data`) and the props of your own registry components. That suits documents you write yourself. It is not enough for content from users or a model: a fence can still restyle or reposition a component, set ids, and pass any prop a registry component accepts.
 
 ### The untrusted level
 
@@ -535,7 +537,7 @@ No policy switches the floor off: `allowedProps: ["onClick"]` or `allowedTags: [
 
 ### What the policy does not cover
 
-- It applies to the props of `vaneui` fences. Markdoc syntax in the Markdown body is not restricted by it: annotations can still set an `id` and classes on a node (`# Title {% #top .wide %}`), and the document can read every variable and call every tag and function you put in `config`. If the content needs no tags, pass `tagSyntax={false}` as well, which turns all of that off (see [Tag syntax in the content](#tag-syntax-in-the-content)).
+- It applies to the props of `vaneui` fences. Markdoc syntax in the Markdown body is not restricted by it: annotations can still set an `id` and classes on a node (`# Title {% #top .wide %}`), and the document can read every variable and call every tag and function you put in `config`. An attribute value the built-in renderers cannot write as text (a map, a list, NaN or Infinity, from an annotation or a frontmatter variable, such as `{% id={toString: 1} %}`) is dropped at any level, and the node renders as it does without it. If the content needs no tags, pass `tagSyntax={false}` as well, which turns all of that off (see [Tag syntax in the content](#tag-syntax-in-the-content)).
 - The boolean props stay available at the untrusted level, including layout props such as `fixed` or `absolute`. Add them to `blockedProps` if untrusted content must not take elements out of the flow.
 - A component in your own registry receives the props that pass. If it turns a prop into markup, an element name or a URL by itself, check that prop in the component.
 
@@ -559,7 +561,7 @@ import { Md, headingAnchors } from "@vaneui/md";
 | `## 你好` | `你好` |
 | a second `## Setup` | `setup-1` (then `setup-2`, and so on) |
 
-The slug is lower case, drops punctuation and turns whitespace and `_` into `-`. It keeps the letters and digits of every script. An id is used once per document: repeats are numbered, counting the ids headings already carry (`## Title {% #my-id %}`). A heading with nothing left to slug (only punctuation or emoji) gets no id.
+The slug is lower case, drops punctuation and turns whitespace and `_` into `-`. It keeps the letters and digits of every script. An id is used once per document: repeats are numbered, counting the ids headings already carry (`## Title {% #my-id %}`). A heading with nothing left to slug (only punctuation or emoji) gets no id. An id that is not a string or a number (a map or a list from an annotation or a frontmatter variable) counts as none, so the heading gets one from its text.
 
 It accepts `{ slug, link, name, prefix }`. Pass `slug` to match your own anchor convention (for example a docs site whose table of contents computes ids a specific way; repeats of the slug it returns are still numbered), `link: true` to wrap each heading in a plain `<a href="#id">` (a heading that holds a link of its own keeps only the id, since links cannot nest), and `name` when you render headings under a non-default component name.
 

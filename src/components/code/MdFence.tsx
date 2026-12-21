@@ -5,6 +5,7 @@ import type { MdRendererProps } from "../../rendererTheme";
 import { renderSpec } from "../../spec";
 import { MdError } from "../errors/MdError";
 import { styleMap } from "../../styleMap";
+import { attributeText } from "../../attributeValue";
 
 // Every code block, whatever renders it, scrolls sideways inside one focusable box: a line wider
 // than the block scrolls there instead of widening the page (on a phone too), and tabIndex lets a
@@ -32,6 +33,14 @@ const withBackground = (style: unknown, background: unknown): React.CSSPropertie
   return typeof background === "string" && background ? { backgroundColor: background, ...own } : own;
 };
 
+// The text a fence's children hold: Markdoc keeps the fence's body as the transformed tag's
+// children, as text with its variables filled in.
+const childText = (children: unknown): string => {
+  if (typeof children === "string") return children;
+  if (typeof children === "number" && Number.isFinite(children)) return String(children);
+  return Array.isArray(children) ? children.map(childText).join("") : "";
+};
+
 const renderCodeBlock = (
   content: string,
   language: string | undefined,
@@ -53,7 +62,21 @@ const renderCodeBlock = (
 );
 
 export const MdFence: React.FC<unknown> = (props) => {
-  const { content, language, mdContext, ...rest } = props as { content: string; language?: string; mdContext?: MdRenderContext } & Record<string, unknown>;
+  const { content: givenContent, language: givenLanguage, children, mdContext, ...rest } = props as {
+    content?: unknown;
+    language?: unknown;
+    children?: unknown;
+    mdContext?: MdRenderContext;
+  } & Record<string, unknown>;
+  // Markdoc passes `content` and `language` as they are written, whatever their type
+  // (`{% content={toString: 1} %}`, a frontmatter variable that holds a map), and a transform hook
+  // can set any value. A `content` that is not text made React throw ("Objects are not valid as a
+  // React child"), so the document did not render: the block shows its own body instead, which
+  // the tag holds as its children. A `language` that is not text was written as junk
+  // (`Code, [object Object]`), or made React throw: the block has no language. A finite number is
+  // text for both, as before.
+  const content = attributeText(givenContent) ?? childText(children);
+  const language = attributeText(givenLanguage);
   const registry = mdContext?.registry ?? {};
   const parser = mdContext?.parseFrontmatter;
   const theme = rendererThemeOf(mdContext);

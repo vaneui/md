@@ -1,5 +1,6 @@
 // Only the default export is read at run time: Node cannot import names from Markdoc's CommonJS build.
 import Markdoc, { type RenderableTreeNode, type Tag } from "@markdoc/markdoc";
+import { attributeText } from "./attributeValue";
 
 /**
  * A post-transform hook. Runs on Markdoc's renderable tree after
@@ -108,8 +109,10 @@ export interface HeadingAnchorsOptions {
  * (inline code included), and optionally wrap the heading content in a
  * self-anchor (not when the heading holds a link). An id is used once per document: a repeated slug gets `-1`,
  * `-2` and so on, counting the ids headings already carry. A heading whose
- * slug is empty gets no id. `prefix` goes before every generated id, so
- * documents on one page keep their ids apart. Targets the default heading
+ * slug is empty gets no id. An id that is not text (a map, a list, a boolean,
+ * NaN or Infinity, which the renderer does not write) counts as no id, so the
+ * heading gets a slug; a finite number counts as its digits. `prefix` goes
+ * before every generated id, so documents on one page keep their ids apart. Targets the default heading
  * renderer name (`MdHeading`) unless `name` is given.
  */
 export function headingAnchors(options: HeadingAnchorsOptions = {}): MdTransform {
@@ -129,11 +132,12 @@ export function headingAnchors(options: HeadingAnchorsOptions = {}): MdTransform
     };
 
     visit(tree, name, (tag) => {
-      const id: unknown = tag.attributes.id;
-      if (typeof id === "string" && id !== "" && !used.has(id)) used.set(id, 0);
+      const id = attributeText(tag.attributes.id);
+      if (id && !used.has(id)) used.set(id, 0);
     });
     visit(tree, name, (tag) => {
-      let id = tag.attributes.id as string | undefined;
+      // Markdoc passes an id as it is written (`{% id={toString: 1} %}`), and a hook can set any value.
+      let id = attributeText(tag.attributes.id);
       if (!id) {
         const text = textContent(tag.children as RenderableTreeNode);
         if (!text) return;
