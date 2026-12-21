@@ -15,14 +15,20 @@ the release commit.
   so plain Markdown such as `# Heading {% id={toString: 1} %}`, `| c {% colspan={toString: 1} %} |`
   or `| Head {% width={toString: 1} %} |` made React throw, and the whole document rendered
   nothing, with the default config and under `untrustedPreset` alike; so did a frontmatter variable
-  that holds such a map (`{% id=$markdoc.frontmatter.x %}`). Other maps and lists were written as
-  junk (`id="[object Object]"`, `id="1,2"`, `width:[object Object]`), NaN and Infinity as `NaN` and
-  `Infinity`, a code block's `content` that is not text made React throw and a `language` that is
-  not text was written as `Code, [object Object]`, and a boolean `id`, `colspan` or `rowspan` made
-  React log an error. Such a value is now dropped, and the node renders as it does without it: on
-  every built-in renderer, also when a `transform` hook sets it (`href`, `src`, `alt`, `title`,
-  `content` and the others); a code block whose `content` is not text shows its own body, and one
-  whose `language` is not text has no language. `headingAnchors` gives a heading whose id is not
+  that holds such a map (`{% id=$markdoc.frontmatter.x %}`). Other maps were written as junk
+  (`id="[object Object]"`, `width:[object Object]`), NaN and Infinity as `NaN` and `Infinity`, a
+  code block's `content` that is not text made React throw and a `language` that is not text was
+  written as `Code, [object Object]`, and a boolean `id`, `colspan` or `rowspan` made React log an
+  error. Such a value is now dropped, and the node renders as it does without it: on every built-in
+  renderer, also when a `transform` hook sets it (`href`, `src`, `alt`, `title`, `content` and the
+  others); a code block whose `content` is not text shows its own body, and one whose `language` is
+  not text has no language. A list was written as its items joined by commas (`id="1,2"`), also a
+  list a `transform` hook set on an attribute (`srcSet: ["/a.png 1x", "/b.png 2x"]`,
+  `data-x: ["a", "b"]`); it is now dropped, so give such an attribute as one string
+  (`srcSet: "/a.png 1x, /b.png 2x"`). A `theme` a `transform` hook set on a built-in renderer
+  (`theme: "dark"`) made its `@vaneui/ui` element throw `theme.getComponentConfig is not a
+  function`, which stopped the document in 1.7.0 too; it is now dropped unless it is a `@vaneui/ui`
+  component theme. `headingAnchors` gives a heading whose id is not
   text an id made from its text; it kept the value, and with `link: true` threw on a map whose
   `toString` is not a function and linked other maps to `#[object Object]`. It now also counts an
   id that is a number (`{% id=12 %}`, `{% id=0 %}`) as the heading's own id, which repeats avoid,
@@ -42,9 +48,40 @@ the release commit.
   The floor now drops a value that cannot be turned into text, read without calling any function it
   holds, and keeps plain maps and lists, which an app's own registry components take. An `id` keys
   the element and reaches the component only when it is a string or a finite number.
+- A `vaneui` fence value that a component writes as text or renders as content no longer stops the
+  document. Each of these made the chart or the component throw, at the floor (no sanitize policy),
+  so the whole document rendered nothing, in 1.7.0 too. A chart's label cell that is a map whose own
+  `toString` is not a function (`{month: {toString: 1}}`), or a list holding one, in the `x` column
+  of a `BarChart`, `LineChart`, `AreaChart` or `ComboChart`, the `label` or `group` column of a
+  `ScatterChart` or the `y` column of a `Heatmap`, threw `Cannot convert object to primitive value`,
+  also with `chartFenceProps` under the strict policy (the README setup for untrusted charts); any
+  other map was written as an `[object Object]` axis label, legend entry and table row, and a list
+  as its items joined by commas. Such a cell now counts as missing, as in a row without it, and the
+  other rows keep their labels. A label column named like a property every object has
+  (`x: constructor`) wrote that function as every label (`function Object() { [native code] }`);
+  only the rows' own cells are read now. A chart's `aria-label` that is a map or a list threw
+  `Objects are not valid as a React child` as the caption of its data table, and was written as
+  `aria-label="[object Object]"` on a `Gauge`, `Sparkline` or `BarList`; only a string or a finite
+  number names a chart now, and anything else is dropped. A `ScatterChart`'s `xFormat` was passed
+  on unchecked, so options `Intl.NumberFormat` rejects (`{style: currency}` without a currency)
+  threw; it is checked like `format`, and dropped when rejected. A `ListItem`'s `icon` or a
+  `Blockquote`'s `cite` holding a map (an empty one too) or a list holding one threw
+  `Objects are not valid as a React child`; it is now dropped, and the item or quote keeps its
+  text, while text and numbers render as before. A prop named `theme` (`theme: dark`, `theme: 1`,
+  `theme: null`, a map, a list) threw `theme.getComponentConfig is not a function` on each of the
+  36 components of `defaultRegistry`, which render through the theme they are given in place of
+  their own; it is now dropped on those components, which the floor knows by identity, under any
+  registry name. An app's own registry component still gets `theme`, `icon` and `cite` as given.
+  The untrusted level (`untrustedPreset`) dropped the `aria-label` map, `icon`, `cite` and `theme`
+  already.
 
 ### Changed
 
+- `chartFenceProps` lists `xFormat`, a `ScatterChart`'s number format for its x axis, which is now
+  checked like `format`. Under `strictSanitizePolicy` with `chartFenceProps`, the README setup for
+  untrusted charts, a `ScatterChart` dropped its `xFormat` as an unknown prop and formatted its x
+  axis with the defaults; it now keeps the format. Options `Intl.NumberFormat` rejects are still
+  dropped.
 - A `style` in a `rendererTheme` slot no longer reaches the element. A slot holds the boolean
   props, `className` and `tag` of its renderer, and TypeScript rejects a `style` in it, but one
   given anyway (built by a function, or from plain JavaScript) reached the element in 1.7.0 on

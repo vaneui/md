@@ -1,3 +1,5 @@
+import { isComponentTheme } from "./specComponent";
+
 /**
  * Attribute values a built-in renderer puts on its element, as React can write them. `<Md>` passes
  * a built-in renderer's props through `writableProps` (`reactWith` in `components/md.tsx`), and the
@@ -69,8 +71,12 @@ export function attributeText(value: unknown): string | undefined {
  * list, a symbol, NaN or Infinity under any name, and a boolean on an attribute that takes text
  * (`TEXT_ATTRIBUTES`). Strings, finite numbers, the other booleans (VaneUI props), `null`,
  * `undefined`, functions, class instances and React's own objects pass as they are, and so do
- * `children`, `ref` and `style` (`NOT_ATTRIBUTES`). Returns the same object when nothing is
- * dropped, a copy otherwise; the props given are never changed.
+ * `children`, `ref` and `style` (`NOT_ATTRIBUTES`). A `theme` that is not a component theme
+ * (`isComponentTheme`) is dropped too, whatever its value: every renderer's element is a
+ * `@vaneui/ui` component, which renders through the theme it is given in place of its own, and a
+ * `transform` hook that set `theme: "dark"` made it throw `theme.getComponentConfig is not a
+ * function`, so the document rendered nothing. Returns the same object when nothing is dropped, a
+ * copy otherwise; the props given are never changed.
  */
 export function writableProps(props: Record<string, unknown>): Record<string, unknown> {
   let kept: Record<string, unknown> | undefined;
@@ -84,6 +90,7 @@ export function writableProps(props: Record<string, unknown>): Record<string, un
 
 function isWritable(key: string, value: unknown): boolean {
   if (NOT_ATTRIBUTES.has(key)) return true;
+  if (key === "theme") return isComponentTheme(value);
   switch (typeof value) {
     case "symbol":
       return false;

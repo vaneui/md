@@ -14,14 +14,16 @@ import {
   StatusTracker,
 } from "@vaneui/charts";
 import { MdError } from "./components/errors/MdError";
+import { attributeValue } from "./attributeValue";
 import { FENCE_CHECK, type FenceCheck } from "./fenceCheck";
 import type { ComponentRegistry } from "./spec";
 
 // The charts of `@vaneui/charts` for `vaneui` fences. A fence's props come from author-written
 // YAML, and a chart throws on data of the wrong shape (a missing `x`, rows that are not maps,
 // `format` options `Intl.NumberFormat` rejects), which would stop the whole document. Each entry
-// below checks and copies the props first: rows that are not maps are left out, a prop of the
-// wrong shape is dropped so the chart's default applies, and a chart without the data it needs
+// below checks and copies the props first: rows that are not maps are left out, a label cell that
+// is a map or a list counts as missing, a prop of the wrong shape (an `aria-label` that is not
+// text included) is dropped so the chart's default applies, and a chart without the data it needs
 // renders an error card in its place. Plain functions without hooks, so this module can be
 // imported from a React Server Component; the charts themselves are client components.
 
@@ -98,10 +100,39 @@ function copyData(value: unknown, depth = 0): unknown {
   return undefined;
 }
 
-/** The rows of a list: its maps, copied. `undefined` when the value is not a list. */
+/**
+ * The rows of a list: its maps, copied, each without a prototype, so a chart that reads a column
+ * named like a property every object inherits (`x: constructor`, `y: toString`) finds only the
+ * row's own cell, never the inherited function it wrote as the label
+ * (`function Object() { [native code] }`). `undefined` when the value is not a list.
+ */
 function rowsOf(value: unknown): Record<string, unknown>[] | undefined {
   if (!Array.isArray(value)) return undefined;
-  return value.filter(isPlainObject).map((row) => copyData(row) as Record<string, unknown>);
+  return value
+    .filter(isPlainObject)
+    .map((row) => Object.assign(Object.create(null) as Record<string, unknown>, copyData(row) as Record<string, unknown>));
+}
+
+/**
+ * The rows with the cells of their label columns left out where a cell is a map or a list, so it
+ * counts as missing, as in a row without a value in that column. A chart writes the cell of a label
+ * column with `String(cell)` (the x axis labels and the data table of the x/y charts, a
+ * ScatterChart's point labels and groups, a Heatmap's row labels): a map whose own `toString` is
+ * not a function (`{toString: 1}`), or a list holding one, made it throw "Cannot convert object to
+ * primitive value", which stopped the whole document, and any other map or list was written as an
+ * `[object Object]` label or its items joined by commas. Text, numbers, booleans, `null` and dates
+ * stay. Only the named columns are read: other cells hold numbers, and `referenceRanges` reads its
+ * rows' `x` and `y` as pairs (`pairOf`).
+ */
+function withLabelCells(rows: Record<string, unknown>[], columns: readonly (string | undefined)[]): Record<string, unknown>[] {
+  for (const row of rows) {
+    for (const column of columns) {
+      if (column === undefined || !Object.prototype.hasOwnProperty.call(row, column)) continue;
+      const cell = row[column];
+      if (Array.isArray(cell) || isPlainObject(cell)) delete row[column];
+    }
+  }
+  return rows;
 }
 
 /** `{ label, value }` items (donut parts, funnel steps, bar list rows) with a number for a value. */
@@ -214,14 +245,21 @@ function stringsOf(value: unknown): Record<string, string> | undefined {
 
 /**
  * The props every chart shares, checked: number formats, locale, time zone, axis ends, height,
- * the words the chart writes, and the boolean and `aria-*` props as they came. A prop of the
- * wrong shape is left out, so the chart's default applies.
+ * the words the chart writes, its `aria-label` (a string or a finite number), and the boolean and
+ * other `aria-*` props as they came. A prop of the wrong shape is left out, so the chart's default
+ * applies.
  */
 function sharedProps(props: Props): Props {
   const out: Props = { ...props };
   const locale = localeOf(props.locale);
   out.locale = locale;
   out.format = formatOf(props.format, locale);
+  // A ScatterChart's number format for its x axis, checked like `format`.
+  out.xFormat = formatOf(props.xFormat, locale);
+  // The chart's name: the caption of its data table, or the `aria-label` of a Gauge, Sparkline or
+  // BarList. A map threw "Objects are not valid as a React child" as the caption, and was written
+  // as `[object Object]` as the attribute; only text names the chart.
+  out["aria-label"] = attributeValue(props["aria-label"]);
   out.timeZone = timeZoneOf(props.timeZone);
   for (const name of ["min", "max", "height", "highlight"]) out[name] = toNumber(props[name]);
   out.strings = stringsOf(props.strings);
@@ -243,7 +281,7 @@ function cartesian(chart: string, lists: string[]) {
     const x = toKey(props.x);
     if (!data || x === undefined) return { error: needs(chart, `${ROWS}, and \`x\`, the key of the labels on the x axis`) };
     const out = sharedProps(props);
-    out.data = data;
+    out.data = withLabelCells(data, [x]);
     out.x = x;
     for (const name of lists) {
       const keys = keysOf(props[name]);
@@ -268,6 +306,7 @@ function scatter(props: Props): Prepared {
     if (key === undefined) delete out[name];
     else out[name] = key;
   }
+  withLabelCells(data, [out.label as string | undefined, out.group as string | undefined]);
   return { props: out };
 }
 
@@ -276,7 +315,7 @@ function heatmap(props: Props): Prepared {
   const y = toKey(props.y);
   if (!data || y === undefined) return { error: needs("Heatmap", `${ROWS}, and \`y\`, the key of the row labels`) };
   const out = sharedProps(props);
-  Object.assign(out, { data, y });
+  Object.assign(out, { data: withLabelCells(data, [y]), y });
   const columns = keysOf(props.columns);
   if (columns) out.columns = columns;
   else delete out.columns;
@@ -375,9 +414,10 @@ export const chartsRegistry: ComponentRegistry = {
  * The data props of the charts. The strict sanitize policy (`knownPropsOnly`) drops them as
  * unknown, so a document from an untrusted source keeps its charts only with them listed:
  * `{ ...strictSanitizePolicy, allowedProps: [...chartFenceProps] }`. They hold data and number
- * formats: text a chart writes as text, and colours checked as above.
+ * formats (`format`, and `xFormat` for a ScatterChart's x axis): text a chart writes as text, and
+ * colours checked as above.
  */
 export const chartFenceProps: readonly string[] = [
   "data", "x", "y", "size", "group", "label", "series", "bars", "lines", "columns", "value",
-  "format", "locale", "timeZone", "min", "max", "height", "highlight", "referenceLines", "referenceRanges", "strings",
+  "format", "xFormat", "locale", "timeZone", "min", "max", "height", "highlight", "referenceLines", "referenceRanges", "strings",
 ];

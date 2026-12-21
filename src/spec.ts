@@ -1,7 +1,7 @@
 import React from "react";
 import { ComponentKeys } from "@vaneui/ui";
 import type { SanitizePolicy } from "./sanitize";
-import { MAX_SPEC_DEPTH, registeredComponent } from "./specComponent";
+import { isComponentTheme, libraryComponent, MAX_SPEC_DEPTH, propertyOf, registeredComponent, type LibraryComponent } from "./specComponent";
 import { styleMap } from "./styleMap";
 import { attributeValue } from "./attributeValue";
 
@@ -37,7 +37,11 @@ const SHORTHAND_HEAD = /^[A-Z]/;
 //    `toString` is not a function, or a list holding one) is dropped, since
 //    React throws on it. Every other prop passes, plain maps and lists
 //    included, because an app's own registry components take props this
-//    package cannot know.
+//    package cannot know. On the `@vaneui/ui` components of `defaultRegistry`
+//    (`libraryComponent`), `renderSpec` also drops a `theme` (the component
+//    would render through it in place of its own theme) and a content prop
+//    (`ListItem` `icon`, `Blockquote` `cite`) holding a value that is no React
+//    node, since React throws on both.
 // 2. Allow-list mode (`SanitizePolicy.knownPropsOnly`, on in
 //    `strictSanitizePolicy`) for untrusted content: only known props pass.
 
@@ -214,15 +218,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 /** How deep the floor follows lists inside lists. A deeper list is dropped: turning it into text runs out of stack. */
 const MAX_TEXT_DEPTH = 100;
 
-/** A property as JavaScript finds it on `target` or its prototypes, read without running a getter. */
-function propertyOf(target: object, key: PropertyKey): PropertyDescriptor | undefined {
-  for (let owner: object | null = target; owner !== null; owner = Object.getPrototypeOf(owner) as object | null) {
-    const descriptor = Object.getOwnPropertyDescriptor(owner, key);
-    if (descriptor) return descriptor;
-  }
-  return undefined;
-}
-
 /**
  * Whether turning `value` into text would throw, the way React writes an attribute (`'' + value`)
  * and a list writes its items: a symbol, a map whose `toString` (and `valueOf`) is not a function
@@ -262,6 +257,54 @@ function throwsAsText(value: unknown, hint: "default" | "string" = "default", de
     return false;
   }
   return true;
+}
+
+/**
+ * Whether React can render `value` as a child: text, a number, a boolean, `null`, `undefined`, a
+ * React element (an object that carries React's symbol `$$typeof`), or a list of these at any
+ * depth up to `MAX_TEXT_DEPTH`. A map (an empty one too), a list holding one, a function, a symbol
+ * and a list that holds itself are not: React threw "Objects are not valid as a React child" on a
+ * map. Read like `throwsAsText`, from property descriptors, without running a getter (an item
+ * behind one is left to React).
+ */
+function isNodeData(value: unknown, depth = 0, path = new Set<object>()): boolean {
+  if (value === null || value === undefined) return true;
+  const type = typeof value;
+  if (type === "string" || type === "number" || type === "boolean" || type === "bigint") return true;
+  if (type !== "object") return false;
+  const object = value as object;
+  if (!Array.isArray(object)) {
+    const marker = propertyOf(object, "$$typeof");
+    return marker !== undefined && "value" in marker && typeof marker.value === "symbol";
+  }
+  if (depth > MAX_TEXT_DEPTH || path.has(object)) return false;
+  path.add(object);
+  for (const key of Object.keys(object)) {
+    if (!/^(?:0|[1-9]\d*)$/.test(key)) continue;
+    const item = Object.getOwnPropertyDescriptor(object, key);
+    if (item && "value" in item && !isNodeData(item.value, depth + 1, path)) return false;
+  }
+  path.delete(object);
+  return true;
+}
+
+/**
+ * The rules for a `@vaneui/ui` component the package hands to fences (`libraryComponent`), on the
+ * props that passed the floor; changes `props` in place:
+ * - `theme` is dropped unless it is a component theme (`isComponentTheme`), which no YAML value is.
+ *   The component renders through the theme it is given in place of its own, and threw
+ *   `theme.getComponentConfig is not a function` on any other value, which stopped the document.
+ * - A prop it renders as content (`contentProps`: a `ListItem`'s `icon`, a `Blockquote`'s `cite`)
+ *   is dropped when it holds a value that is no React node (`isNodeData`): a map, or a list holding
+ *   one. Text and numbers stay.
+ *
+ * An app's own registry component is not a library component and gets these props as they passed.
+ */
+function applyLibraryRules(props: Record<string, unknown>, library: LibraryComponent): void {
+  if (Object.prototype.hasOwnProperty.call(props, "theme") && !isComponentTheme(props.theme)) delete props.theme;
+  for (const name of library.contentProps) {
+    if (Object.prototype.hasOwnProperty.call(props, name) && !isNodeData(props[name])) delete props[name];
+  }
 }
 
 /**
@@ -425,6 +468,8 @@ export function renderSpec(
   const id = attributeValue(props.id);
   if (id === undefined) delete props.id;
   const safeProps = sanitizeSpecProps(props, sanitize);
+  const library = libraryComponent(Component);
+  if (library) applyLibraryRules(safeProps, library);
 
   let resolvedChildren: React.ReactNode = null;
   if (Array.isArray(children)) {

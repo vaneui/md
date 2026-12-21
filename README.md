@@ -292,7 +292,7 @@ DonutChart:
 ```
 ````
 
-The fence takes the data props of each chart (`data`, `x`, `y`, `series`, `bars`, `lines`, `columns`, `value`, `label`, `group`, `size`), `format` as `Intl.NumberFormat` options, `locale`, `timeZone`, `min`, `max`, `height`, `highlight`, `referenceLines`, `referenceRanges` and `strings`. Functions (`format` as a function, `onValueClick`, `renderTooltip`) cannot be written in YAML. The props are checked before the chart renders, so a mistake in a fence never stops the document: rows that are not maps are left out, a prop of the wrong shape (a `format` that `Intl.NumberFormat` rejects, an unknown locale, a colour that is not a plain CSS colour) is dropped and the chart's default applies, and a chart without the data it needs (`x` and `data` for the x/y charts, `data` as a list of `label` and `value` pairs for `DonutChart`, `FunnelChart` and `BarList`) renders an error card in its place. The entries hold no hooks, so `chartsRegistry` works with the main `Md` in a Server Component; the charts are client components.
+The fence takes the data props of each chart (`data`, `x`, `y`, `series`, `bars`, `lines`, `columns`, `value`, `label`, `group`, `size`), `format` as `Intl.NumberFormat` options (and `xFormat` for the x axis of a `ScatterChart`), `locale`, `timeZone`, `min`, `max`, `height`, `highlight`, `referenceLines`, `referenceRanges` and `strings`. Functions (`format` as a function, `onValueClick`, `renderTooltip`) cannot be written in YAML. The props are checked before the chart renders, so a mistake in a fence never stops the document: rows that are not maps are left out, a label cell that is a map or a list (in the `x` column of the x/y charts, the `label` and `group` columns of a `ScatterChart`, the `y` column of a `Heatmap`) counts as missing, as in a row without that cell, a prop of the wrong shape (a `format` or `xFormat` that `Intl.NumberFormat` rejects, an unknown locale, a colour that is not a plain CSS colour, an `aria-label` that is not text) is dropped and the chart's default applies, and a chart without the data it needs (`x` and `data` for the x/y charts, `data` as a list of `label` and `value` pairs for `DonutChart`, `FunnelChart` and `BarList`) renders an error card in its place. The entries hold no hooks, so `chartsRegistry` works with the main `Md` in a Server Component; the charts are client components.
 
 With the untrusted level (`untrustedPreset` or `strictSanitizePolicy`), the fence passes only the boolean props, so a chart loses its data and shows the error card. Add the chart props to the policy with `chartFenceProps`; they are checked as above:
 
@@ -485,7 +485,8 @@ With or without a policy, a fence cannot run script or inject markup:
 - `style` passes only as a map and `className` only as text (a list is joined with spaces), so a fence such as `style: "color: red"` cannot stop the render.
 - `rel` loses the `opener` keyword, in any case. A link that opens in a new tab with `rel: opener` would give the opened page a handle on the reader's tab, which it could send to another address.
 - A value that cannot be turned into text is dropped: a map whose `toString` is not a function (`title: {toString: 1}`), a list holding one, and a list nested more than 100 deep. React throws on such a value, which stopped the whole document from rendering. The check reads the value and never calls a function it holds.
-- An `id` keys the component's element only when it is a string or a number. Any other `id` (a map, a list, a boolean) is neither the key nor passed to the component, at every level.
+- An `id` keys the component's element only when it is a string or a finite number. Any other `id` (a map, a list, a boolean) is neither the key nor passed to the component, at every level.
+- On the `@vaneui/ui` components of `defaultRegistry`, a `theme` is dropped, whatever its value (`theme: dark`): each of them renders through the theme it is given in place of the one from its `ThemeProvider`, and threw on any value YAML can hold. A prop they render as content, a `ListItem`'s `icon` and a `Blockquote`'s `cite`, is dropped when it holds a map or a list holding one, which React cannot render; text and numbers stay. These components are known by identity, under any name and in a registry you build from `defaultRegistry`; your own components (also one you register under the name of a default one) get `theme`, `icon` and `cite` as given.
 
 Every other prop passes at this level, including `className`, `id`, `style` objects, plain maps and lists (`config: {dense: true}`, a chart's `data`) and the props of your own registry components. That suits documents you write yourself. It is not enough for content from users or a model: a fence can still restyle or reposition a component, set ids, and pass any prop a registry component accepts.
 
@@ -543,7 +544,7 @@ No policy switches the floor off: `allowedProps: ["onClick"]` or `allowedTags: [
 
 ## Post-transform hook
 
-The `transform` prop runs on Markdoc's renderable tree after transform and before render, so it can rewrite nodes. Built-in helpers: `headingAnchors(options?)` and `rewriteLinks(fn)`.
+The `transform` prop runs on Markdoc's renderable tree after transform and before render, so it can rewrite nodes. Built-in helpers: `headingAnchors(options?)` and `rewriteLinks(fn)`. An attribute a hook sets on a built-in renderer is written when it is a string or a finite number (and the boolean props of `@vaneui/ui`): a map other than `style`, a list, NaN or Infinity is dropped, so give a list attribute as one string (`srcSet: "/a.png 1x, /b.png 2x"`, `"data-x": "a b"`). A `theme` is dropped too, unless it is a `@vaneui/ui` component theme.
 
 ```tsx
 import { Md, headingAnchors } from "@vaneui/md";
@@ -561,7 +562,7 @@ import { Md, headingAnchors } from "@vaneui/md";
 | `## 你好` | `你好` |
 | a second `## Setup` | `setup-1` (then `setup-2`, and so on) |
 
-The slug is lower case, drops punctuation and turns whitespace and `_` into `-`. It keeps the letters and digits of every script. An id is used once per document: repeats are numbered, counting the ids headings already carry (`## Title {% #my-id %}`). A heading with nothing left to slug (only punctuation or emoji) gets no id. An id that is not a string or a number (a map or a list from an annotation or a frontmatter variable) counts as none, so the heading gets one from its text.
+The slug is lower case, drops punctuation and turns whitespace and `_` into `-`. It keeps the letters and digits of every script. An id is used once per document: repeats are numbered, counting the ids headings already carry (`## Title {% #my-id %}`). A heading with nothing left to slug (only punctuation or emoji) gets no id. An id that is not a string or a finite number (a map or a list from an annotation or a frontmatter variable) counts as none, so the heading gets one from its text.
 
 It accepts `{ slug, link, name, prefix }`. Pass `slug` to match your own anchor convention (for example a docs site whose table of contents computes ids a specific way; repeats of the slug it returns are still numbered), `link: true` to wrap each heading in a plain `<a href="#id">` (a heading that holds a link of its own keeps only the id, since links cannot nest), and `name` when you render headings under a non-default component name.
 

@@ -28,7 +28,8 @@ import {
   Text,
   Title,
 } from "@vaneui/ui";
-import { ComponentRegistry } from "./spec";
+import type { ComponentRegistry } from "./spec";
+import { markLibraryComponents } from "./specComponent";
 
 export const defaultRegistry: ComponentRegistry = {
   Alert,
@@ -68,3 +69,13 @@ export const defaultRegistry: ComponentRegistry = {
   Text,
   Title,
 };
+
+// The floor knows these components by identity (`libraryComponent` in `specComponent.ts`): a fence
+// prop named `theme` is dropped on each of them (they render through the theme they are given, and
+// a YAML value is none), and a `ListItem` `icon` or a `Blockquote` `cite` that is no React node (a
+// map, or a list holding one) is dropped too. React threw on both, and the whole document rendered
+// nothing. An app's own registry component keeps such props as they come.
+markLibraryComponents(Object.values(defaultRegistry), new Map<unknown, readonly string[]>([
+  [ListItem, ["icon"]],
+  [Blockquote, ["cite"]],
+]));
