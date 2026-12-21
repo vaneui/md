@@ -65,10 +65,14 @@ the release commit.
   `visit` threw on such data before the document rendered. Only `tagSyntax: false` prevented it.
   Such data now renders as nothing, like any other map, wherever the Markdown reads it, and the
   rest of the document renders. It is made inert after `Markdoc.transform`, before the `transform`
-  hook runs, and again after the hook, for data the hook puts in. A tag is an instance of a class:
-  `Markdoc.Tag` from any copy of Markdoc, or a class derived from it. A plain object with
-  `$$mdtype: "Tag"` that a `transform` hook adds, such as a tree passed through JSON, renders as
-  nothing too, so build the tags a hook adds with `new Markdoc.Tag(...)`. Variable data that holds
+  hook runs, and again after the hook, for data the hook puts in. That includes the props and
+  children of a React element a hook puts in an attribute value (a prop of an app's own component):
+  Markdoc's renderer walks them as well, so such data among them wrote the element it names; it
+  becomes `null` there, and the element is created again with its type, key and ref. A tag is an
+  instance of a class: `Markdoc.Tag` from any copy of Markdoc, or a class derived from it. A plain
+  object with `$$mdtype: "Tag"` that a `transform` hook adds, such as the tags of a tree the hook
+  copies through JSON (see Changed), renders as nothing too, so build the tags a hook adds with
+  `new Markdoc.Tag(...)`. Variable data that holds
   itself (a YAML alias such as `x: &a [b, *a]`), read as content or as an attribute value,
   overflowed the stack in Markdoc's renderer and stopped the document; it is now cut where it
   comes back.
@@ -106,9 +110,55 @@ the release commit.
   registry name. An app's own registry component still gets `theme`, `icon` and `cite` as given.
   The untrusted level (`untrustedPreset`) dropped the `aria-label` map, `icon`, `cite` and `theme`
   already.
+- Variable data React cannot render no longer stops the document. Read as content
+  (`{% $markdoc.frontmatter.date %}`), a class instance made React throw "Objects are not valid as a
+  React child", so the whole document rendered nothing, in 1.7.0 too: a `Date` (YAML `!!timestamp`),
+  a `RegExp`, an `Error`, a `URL`, a `WeakMap`, an `ArrayBuffer`, a boxed number or boolean, or an
+  app's own class, from a YAML frontmatter, the `frontmatter` prop, `config.variables` or a preset.
+  React wrote the members of a `Set` (YAML `!!set`) and the keys and values of a `Map` (`!!omap`)
+  one after another, and threw on a member that is a map. A promise made Markdoc's transform return
+  a promise in place of the document, which rendered nothing. Each of these now renders as nothing
+  in its place, like a map, and the rest of the document renders; give a date as text in the data
+  to show it. As an attribute value on a built-in renderer (`{% id=$markdoc.frontmatter.date %}`) a
+  class instance was written as its text (a date in the time zone of the machine that rendered it,
+  so server and client markup differed); it is now dropped, like a map. In a `vaneui` fence a date,
+  a set or a map from YAML's explicit tags reached the component as an empty map and binary data
+  as a map of its bytes, so a date `title`, `aria-label`, `data-*` attribute or `Link` `href` was
+  written as `[object Object]` and binary data as a `Text` value was spread into props named `0`,
+  `1` and so on, one per byte; the floor now drops a class instance, or a list holding one, at
+  every sanitize level. A date in a chart's data reaches the chart as a date, which it reads like a
+  date from an app's own data, where it reached it as an empty map.
+- Values nested deep in tag syntax no longer stop the document. Markdoc parses a tag's attribute
+  values and function arguments, and resolves them in the transform, by recursion: a list or map
+  nested 2,000 levels deep in an annotation (`## Heading {% id=[[[...]]] %}`), a partial's
+  `variables` 1,000 levels deep, function calls nested 4,000 deep in a condition, or such a value
+  in an attribute of an app's own tag overflowed the call stack, so the whole document threw, also
+  under `untrustedPreset` and in 1.7.0; from about 10,000 levels the parse itself overflowed, so
+  `parseMarkdown`, `splitBlocks` and `useMdStream` threw too. A tag whose lists, maps and function
+  calls nest more than 100 levels deep (outside strings) is now not parsed: it renders a tag syntax
+  error in its place (`Tag syntax error: Values nested more than 100 levels deep`), through
+  `MdErrorInline` inline and `MdError` on its own line, and the rest of the document renders, in a
+  Markdown-string partial and in `MdStream` too. In a code block such a tag shows as written, like
+  other tag syntax the parser cannot read there, and a fence annotation nested that deep is left
+  out (`Markdoc.validate` reports it with the fence). Up to 100 levels parse as before. Data an app passes is not parsed, so the limit does not apply to it,
+  but a list nested a few thousand levels deep in it (the `frontmatter` prop, `config.variables`, a
+  `transform` hook), read as content, overflowed React's render the same way, and an attribute
+  value nested deeper still overflowed Markdoc's renderer: lists nested more than 100 levels
+  deep among the children now render as nothing, and an attribute value deeper than 100 levels is
+  passed to the component as it is.
 
 ### Changed
 
+- A `transform` hook that returns a copy of the tree made through JSON
+  (`JSON.parse(JSON.stringify(tree))`) or with a clone that drops prototypes (`structuredClone`, a
+  spread of the root) now renders nothing. In 1.7.0 such a copy rendered like the tree, because
+  Markdoc's renderer took any object with `$$mdtype: "Tag"` for a tag; tag-shaped data is now inert
+  (see Security), so the copy's tags are data, and before this entry the copied root made React
+  throw "Objects are not valid as a React child", which stopped the whole document. To keep the
+  tags, rebuild each one with `new Markdoc.Tag(name, attributes, children)`, or copy the tree with a
+  function that keeps each object's prototype. A hook result that is no tag, list, text or number
+  (a map such as `{}`, a class instance) renders as nothing too, through `<Md>`, the client `Md`
+  and `MdStream`.
 - `chartFenceProps` lists `xFormat`, a `ScatterChart`'s number format for its x axis, which is now
   checked like `format`. Under `strictSanitizePolicy` with `chartFenceProps`, the README setup for
   untrusted charts, a `ScatterChart` dropped its `xFormat` as an unknown prop and formatted its x
@@ -157,6 +207,13 @@ the release commit.
   a string, a finite number, a boolean, `null` and `undefined` are kept as React writes them. A map
   without a prototype, which made React's client render throw, is kept as a copy, and the map given
   is never changed.
+- A React element a `transform` hook puts in an attribute value (a prop of an app's own component)
+  reaches the component as an element again. Markdoc's renderer copied it key by key: the copy of
+  an element built while `<Md>` rendered took React's development-only owner, which leads back
+  into the render tree, so a client render overflowed the stack and the whole document rendered
+  nothing, and the copy of an element with several children made React warn about keys, in 1.7.0
+  too. The element is now created again with its type, key and ref, and a tag among its props or
+  children still renders as an element.
 
 ## 1.7.0
 

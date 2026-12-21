@@ -139,6 +139,240 @@ export function guardBlockNesting<T extends object>(tokenizer: T): T {
   return tokenizer;
 }
 
+/** The deepest nesting of lists, maps and function calls one tag may hold. */
+export const MAX_VALUE_DEPTH = DEFAULT_MAX_NESTING;
+
+/** The message of the syntax error a tag nested deeper than `MAX_VALUE_DEPTH` renders. */
+export const VALUE_DEPTH_MESSAGE = `Values nested more than ${MAX_VALUE_DEPTH} levels deep`;
+
+const OPEN = "{%";
+const CLOSE = "%}";
+
+/**
+ * Where the tag that opens at `start` ends (the index of its `%}`, as Markdoc's
+ * `findTagEnd` finds it: `%}` outside a `"` string) and how deep its lists
+ * (`[`), maps (`{`) and function calls (`(`) nest outside strings. `end` is
+ * null for a tag that never ends. Linear in the tag's length.
+ */
+function scanTag(source: string, start: number): { end: number | null; depth: number } {
+  let depth = 0;
+  let deepest = 0;
+  let inString = false;
+  let escaped = false;
+  for (let pos = start; pos < source.length; pos++) {
+    const char = source[pos];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') inString = true;
+    else if (source.startsWith(CLOSE, pos)) return { end: pos, depth: deepest };
+    else if (pos < start + OPEN.length) continue;
+    else if (char === "[" || char === "{" || char === "(") deepest = Math.max(deepest, ++depth);
+    else if ((char === "]" || char === "}" || char === ")") && depth > 0) depth -= 1;
+  }
+  return { end: null, depth: deepest };
+}
+
+/** How deep the lists, maps and function calls in a tag's inner text nest. */
+function depthOf(inner: string): number {
+  // A `%}` cannot occur in the inner text outside a string, so the scan runs to its end.
+  return scanTag(`${OPEN}${inner}`, 0).depth;
+}
+
+/** The parts of the Markdown tokenizer's inline and block state the value guard writes to. */
+interface PushState {
+  push(type: string, tag: string, nesting: number): { meta?: unknown; map?: unknown };
+}
+
+interface ValueInlineState extends InlineState, PushState {}
+
+interface ValueBlockState extends BlockState, PushState {
+  src: string;
+  bMarks: number[];
+  tShift: number[];
+}
+
+/** A fence token as Markdoc's core rule reads and writes it. */
+interface FenceToken {
+  type?: unknown;
+  map?: unknown;
+  info?: unknown;
+  content?: unknown;
+  children?: unknown;
+  errors?: Array<{ id: string; level: string; message: string }>;
+}
+
+type CoreRule = (state: { tokens: FenceToken[] }) => unknown;
+
+interface CoreRuler {
+  __rules__?: NamedRule[];
+  at?(name: string, fn: CoreRule): void;
+}
+
+/** The name Markdoc registers its core rule (tags in fence info and fence content) under. */
+const FENCE_TAG_RULE = "annotations";
+
+/** An error token's metadata, as Markdoc's tag rules write it. */
+const errorMeta = (location: unknown) => ({ error: { message: VALUE_DEPTH_MESSAGE, location } });
+
+/**
+ * Keeps tags whose values nest deeper than `MAX_VALUE_DEPTH` from reaching
+ * Markdoc's tag parser.
+ *
+ * Markdoc parses a tag's attribute values and function arguments, and
+ * resolves them during the transform, by recursion: a list nested 2,000 deep
+ * in an annotation, a partial's `variables` or a condition overflowed the call
+ * stack in the transform, and 10,000 levels already in the parse, so the whole
+ * document threw. Such a tag becomes the same error token that tag syntax the
+ * parser cannot read becomes, and renders as a tag syntax error in its place
+ * (inline or on its own line); everything around it parses as before. Tags
+ * inside a code block are read the same way: one nested too deep becomes an
+ * error child of the fence, and a fence's own annotation nested too deep is
+ * left out and reported in the fence's errors, as a fence annotation the
+ * parser cannot read is.
+ *
+ * The depth is counted in the tag's text, outside strings, before anything
+ * parses it, so a tag at most `MAX_VALUE_DEPTH` deep parses exactly as before.
+ * As with the other guards, a tokenizer of another shape is returned
+ * unguarded.
+ */
+export function guardValueNesting<T extends object>(tokenizer: T): T {
+  const parser = (tokenizer as { parser?: { inline?: { ruler?: InlineRuler }; block?: { ruler?: BlockRuler }; core?: { ruler?: CoreRuler } } }).parser;
+  try {
+    const ruler = parser?.inline?.ruler;
+    const original = ruler?.__rules__?.find((rule) => rule?.name === TAG_RULE)?.fn;
+    if (ruler && typeof ruler.at === "function" && typeof original === "function") {
+      const tagRule = original as InlineRule;
+      ruler.at(TAG_RULE, (state, silent) => {
+        if (state.src.startsWith(OPEN, state.pos)) {
+          const { end, depth } = scanTag(state.src, state.pos);
+          if (end !== null && depth > MAX_VALUE_DEPTH) {
+            if (!silent) (state as ValueInlineState).push("error", "", 0).meta = errorMeta(null);
+            state.pos = end + CLOSE.length;
+            return true;
+          }
+        }
+        return tagRule(state, silent);
+      });
+    }
+  } catch {
+    // Not the parser shape this guard knows: leave the rule as it is.
+  }
+  try {
+    const ruler = parser?.block?.ruler;
+    const rule = ruler?.__rules__?.find((entry) => entry?.name === BLOCK_TAG_RULE);
+    const original = rule?.fn;
+    if (ruler && typeof ruler.at === "function" && typeof original === "function") {
+      const tagRule = original as BlockRule;
+      const alt = Array.isArray(rule?.alt) ? (rule.alt as string[]) : [];
+      ruler.at(BLOCK_TAG_RULE, (blockState, startLine, endLine, silent) => {
+        const state = blockState as ValueBlockState;
+        const start = state.bMarks[startLine] + state.tShift[startLine];
+        if (state.src.startsWith(OPEN, start)) {
+          const { end, depth } = scanTag(state.src, start);
+          // Only where Markdoc reads the line as a block tag (asked without making a token).
+          if (end !== null && depth > MAX_VALUE_DEPTH && tagRule(state, startLine, endLine, true)) {
+            if (silent) return true;
+            const lines = state.src.slice(start, end + CLOSE.length).split("\n").length;
+            const token = state.push("error", "", 0);
+            token.meta = errorMeta({ start: { offset: start + OPEN.length }, end: { offset: end } });
+            token.map = [startLine, startLine + lines];
+            state.line += lines;
+            return true;
+          }
+        }
+        return tagRule(state, startLine, endLine, silent);
+      }, { alt });
+    }
+  } catch {
+    // Not the parser shape this guard knows: leave the rule as it is.
+  }
+  try {
+    const ruler = parser?.core?.ruler;
+    const original = ruler?.__rules__?.find((rule) => rule?.name === FENCE_TAG_RULE)?.fn;
+    if (ruler && typeof ruler.at === "function" && typeof original === "function") {
+      const fenceRule = original as CoreRule;
+      ruler.at(FENCE_TAG_RULE, (state) => {
+        const restore: Array<() => void> = [];
+        for (const token of state.tokens) {
+          if (token.type === "fence" && token.map) restore.push(...hideDeepFenceTags(token));
+        }
+        try {
+          return fenceRule(state);
+        } finally {
+          for (const undo of restore) undo();
+        }
+      });
+    }
+  } catch {
+    // Not the parser shape this guard knows: leave the rule as it is.
+  }
+  return tokenizer;
+}
+
+/**
+ * Hides the tags of a fence that nest too deep from Markdoc's core rule, and
+ * returns what puts them back once it has run. An annotation in the fence's
+ * info is cut from the info (and reported in the fence's errors); a tag in
+ * its content is blanked, which Markdoc reads as an error child, which then
+ * takes the nesting message and the tag's own text.
+ */
+function hideDeepFenceTags(token: FenceToken): Array<() => void> {
+  const undo: Array<() => void> = [];
+  const info = token.info;
+  if (typeof info === "string") {
+    const at = info.indexOf(OPEN);
+    if (at >= 0) {
+      const { end } = scanTag(info, at);
+      if (depthOf(info.slice(at + OPEN.length, end ?? undefined)) > MAX_VALUE_DEPTH) {
+        token.info = info.slice(0, at);
+        undo.push(() => {
+          token.info = info;
+          (token.errors ??= []).push({ id: "fence-tag-error", level: "error", message: `Syntax error in fence tag: ${VALUE_DEPTH_MESSAGE}` });
+        });
+      }
+    }
+  }
+  const content = token.content;
+  if (typeof content !== "string" || !content.includes(OPEN)) return undo;
+  const deep: Array<{ start: number; end: number }> = [];
+  // The tags Markdoc's `parseTags` finds in the content, found the same way.
+  for (let pos = 0; pos < content.length; pos++) {
+    if (!content.startsWith(OPEN, pos)) continue;
+    const { end, depth } = scanTag(content, pos);
+    if (end === null) {
+      pos += OPEN.length;
+      continue;
+    }
+    if (depth > MAX_VALUE_DEPTH) deep.push({ start: pos, end });
+    pos = end + CLOSE.length - 1;
+  }
+  if (deep.length === 0) return undo;
+  let blanked = "";
+  let from = 0;
+  for (const { start, end } of deep) {
+    const inner = content.slice(start + OPEN.length, end);
+    blanked += content.slice(from, start + OPEN.length) + inner.replace(/[^\n]/g, " ");
+    from = end;
+  }
+  token.content = blanked + content.slice(from);
+  undo.push(() => {
+    token.content = content;
+    if (!Array.isArray(token.children)) return;
+    for (const child of token.children as Array<{ type?: unknown; start?: unknown; end?: unknown; info?: unknown; meta?: unknown }>) {
+      const match = deep.find(({ start }) => start === child.start);
+      if (!match || child.type !== "error") continue;
+      child.info = content.slice(match.start, match.end + CLOSE.length);
+      const location = (child.meta as { error?: { location?: unknown } } | undefined)?.error?.location ?? null;
+      child.meta = errorMeta(location);
+    }
+  });
+  return undo;
+}
+
 /** Emphasis tokens: `*em*`, `**strong**` and `~~s~~`. */
 const EMPHASIS = /^(?:em|strong|s)_(?:open|close)$/;
 
@@ -231,7 +465,7 @@ export function tokenize(source: string, options: TokenizeOptions = {}): Token[]
 }
 
 function tokenizeRaw(source: string, options: TokenizeOptions): Token[] {
-  tokenizer ??= guardBlockNesting(guardInlineNesting(new Markdoc.Tokenizer()));
+  tokenizer ??= guardBlockNesting(guardInlineNesting(guardValueNesting(new Markdoc.Tokenizer())));
   if (options.tagSyntax !== false) return tokenizer.tokenize(source);
   if (!plainTokenizer) {
     const plain = new Markdoc.Tokenizer();

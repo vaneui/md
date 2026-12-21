@@ -1,4 +1,4 @@
-import type { Schema } from "@markdoc/markdoc";
+import type { Node, RenderableTreeNodes, Schema } from "@markdoc/markdoc";
 import { MdNodesConfig, MdComponents } from "../types";
 import * as Components from "../components/md-components";
 import { includeTag, partialTag, transformError, transformLink } from "../tags";
@@ -107,12 +107,39 @@ export const defaultNodesConfig: MdNodesConfig = {
   softbreak: {
     render: "MdSoftbreak",
   },
+  text: {
+    attributes: {
+      content: { type: String, required: true },
+    },
+    transform: transformText,
+  },
   error: {
     render: "MdError",
     // Adds the parser's message, and renders `MdErrorInline` where the error is inline.
     transform: transformError,
   },
 };
+
+/** Whether Markdoc's transform waits for `value`: a promise, or another object with a `then` method. */
+function isThenable(value: unknown): boolean {
+  return typeof value === "object" && value !== null && typeof (value as { then?: unknown }).then === "function";
+}
+
+/**
+ * Markdoc's `text` node: its content, the text of the Markdown or the value of a variable or a
+ * function in it (`{% $x %}`). A value that is a promise (or another thenable), or a list holding one
+ * (Markdoc puts a list's items among the children it waits for), is left out: Markdoc's transform
+ * waits for one, so the whole document became a promise, which `<Md>` cannot wait for and React
+ * suspended on (a server render never finished, a client render showed nothing). The value of a
+ * variable comes from the frontmatter prop, `config.variables`, a preset or a function, any of which
+ * an app can give a promise.
+ */
+function transformText(node: Node): RenderableTreeNodes {
+  const content: unknown = node.attributes.content;
+  if (isThenable(content)) return null;
+  if (Array.isArray(content) && content.some(isThenable)) return content.map((item) => (isThenable(item) ? null : item));
+  return content as RenderableTreeNodes;
+}
 
 // Default Markdoc tags. `partial` replaces Markdoc's built-in tag with one that
 // renders an error for a missing partial, a cycle (same file with the same

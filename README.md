@@ -106,6 +106,8 @@ import { parseYamlFrontmatter } from "@vaneui/md/yaml";
 
 Resolution order: `frontmatter` prop, then `parseFrontmatter(rawFrontmatter)`, then `undefined`. Malformed YAML renders an inline error above the body and never throws.
 
+A value the document reads as content (`{% $markdoc.frontmatter.title %}`) renders as text when it is a string or a number, and a list renders its items. A map, and a value React cannot show as text, renders as nothing: a date, a set, a map object (YAML's `!!timestamp`, `!!set` and `!!omap` give these), a URL, a promise or an instance of your own class. Pass a date as text (`"2026-12-21"`) to show it. Read as an attribute of a built-in renderer (`{% id=$markdoc.frontmatter.date %}`), such a value is dropped.
+
 ## Including other files
 
 `@vaneui/md/include` expands include tags in Markdown source text before it reaches `<Md>`, so one `.md` file can pull in another by relative path (similar to GitBook includes or VitePress `<!--@include: -->`). It reads from the file system, so it is Node only: run it on the server or in a build step, never in the browser. Because the expansion happens on the raw text, everything else that reads that text (a table of contents, a search index, `llms.txt`, demo extraction) sees the full page too.
@@ -406,6 +408,8 @@ Syntax the parser cannot read renders an error in place, with the parser's messa
 - Inside a paragraph, a heading, a table cell, a list item or link text it renders through `MdErrorInline`, a `<span>`, so the paragraph stays valid HTML.
 - On its own line it renders through `MdError`, a card.
 
+A tag whose values nest more than 100 levels deep, counting lists, maps and function calls outside strings (`{% id=[[[...]]] %}`, `{% not(not(...)) %}`), is not parsed: it renders the same error in place, `Tag syntax error: Values nested more than 100 levels deep`, inline or on its own line. Markdoc parses and resolves those values by recursion, and a few thousand levels overflowed the call stack, so the whole document failed to render. In a code block such a tag shows as written, like other tag syntax the parser cannot read there, and a fence annotation nested that deep is left out. The limit is for Markdown: data your app passes (the `frontmatter` prop, `config.variables`, a `transform` hook) is not parsed, and lists in it nested more than 100 levels deep render as nothing where the document reads them as content.
+
 A tag that is never closed ends where its paragraph, list item or blockquote ends, so `{% endfor %}` in a sentence (which Markdoc reads as the opening of a tag named `endfor`) no longer pulls the blocks after it into the paragraph. `Markdoc.validate` reports it as `missing-closing` on the tag. A block tag left open at the top level still takes the rest of the document.
 
 To render such text as written, turn tag syntax off:
@@ -544,7 +548,7 @@ No policy switches the floor off: `allowedProps: ["onClick"]` or `allowedTags: [
 
 ## Post-transform hook
 
-The `transform` prop runs on Markdoc's renderable tree after transform and before render, so it can rewrite nodes. Built-in helpers: `headingAnchors(options?)` and `rewriteLinks(fn)`. An attribute a hook sets on a built-in renderer is written when it is a string or a finite number (and the boolean props of `@vaneui/ui`): a map other than `style`, a list, NaN or Infinity is dropped, so give a list attribute as one string (`srcSet: "/a.png 1x, /b.png 2x"`, `"data-x": "a b"`). A `theme` is dropped too, unless it is a `@vaneui/ui` component theme, and so are a `className` or `class` that is not a string and a `tag` that names no element. Build the tags a hook adds with `new Markdoc.Tag(name, attributes, children)`: a plain object with `$$mdtype: "Tag"` is data, and renders as nothing.
+The `transform` prop runs on Markdoc's renderable tree after transform and before render, so it can rewrite nodes. Built-in helpers: `headingAnchors(options?)` and `rewriteLinks(fn)`. An attribute a hook sets on a built-in renderer is written when it is a string or a finite number (and the boolean props of `@vaneui/ui`): a map other than `style`, a list, NaN or Infinity is dropped, so give a list attribute as one string (`srcSet: "/a.png 1x, /b.png 2x"`, `"data-x": "a b"`). A `theme` is dropped too, unless it is a `@vaneui/ui` component theme, and so are a `className` or `class` that is not a string and a `tag` that names no element. Build the tags a hook adds with `new Markdoc.Tag(name, attributes, children)`: a plain object with `$$mdtype: "Tag"` is data, and renders as nothing. So is every tag of a copy of the tree made through JSON (`JSON.parse(JSON.stringify(tree))`) or with `structuredClone`, which keep no classes: a hook that returns such a copy renders nothing. Copy a tree with a function that keeps each object's prototype, or rebuild its tags with `new Markdoc.Tag`. A hook result that is no tag, list, text or number (a map, a class instance) renders as nothing too.
 
 ```tsx
 import { Md, headingAnchors } from "@vaneui/md";

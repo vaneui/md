@@ -35,7 +35,9 @@ const SHORTHAND_HEAD = /^[A-Z]/;
 //    loses the `opener` keyword, which would hand a page opened in a new tab
 //    this window; a value that cannot be turned into text (a map whose
 //    `toString` is not a function, or a list holding one) is dropped, since
-//    React throws on it. Every other prop passes, plain maps and lists
+//    React throws on it, and so is a class instance YAML gives for an explicit
+//    tag (a date, a set, a map, binary data) or a list holding one, which
+//    React writes as junk text. Every other prop passes, plain maps and lists
 //    included, because an app's own registry components take props this
 //    package cannot know. On the `@vaneui/ui` components of `defaultRegistry`
 //    (`libraryComponent`), `renderSpec` also drops a `theme` (the component
@@ -289,6 +291,32 @@ function isNodeData(value: unknown, depth = 0, path = new Set<object>()): boolea
 }
 
 /**
+ * Whether `value` is a class instance, or a list holding one at any depth up to `MAX_TEXT_DEPTH`:
+ * an object that is no list, no plain map and none of React's own objects (which carry a symbol
+ * `$$typeof`). `parseYamlFrontmatter` gives one for YAML's explicit tags: `!!timestamp` a date,
+ * `!!set` a set, `!!omap` a map, `!!binary` binary data. React writes an attribute as text, which
+ * for these is junk (`[object Map]`), bytes as a list of numbers, or a date in the time zone and
+ * language of the machine that renders it, so server and client markup differ. Read like
+ * `throwsAsText`, from property descriptors, without running a getter.
+ */
+function holdsInstance(value: unknown, depth = 0, seen = new Set<object>()): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  if (!Array.isArray(value)) {
+    if (isPlainObject(value)) return false;
+    const marker = propertyOf(value, "$$typeof");
+    return !(marker !== undefined && "value" in marker && typeof marker.value === "symbol");
+  }
+  if (depth > MAX_TEXT_DEPTH || seen.has(value)) return false;
+  seen.add(value);
+  for (const key of Object.keys(value)) {
+    if (!/^(?:0|[1-9]\d*)$/.test(key)) continue;
+    const item = Object.getOwnPropertyDescriptor(value, key);
+    if (item && "value" in item && holdsInstance(item.value, depth + 1, seen)) return true;
+  }
+  return false;
+}
+
+/**
  * The rules for a `@vaneui/ui` component the package hands to fences (`libraryComponent`), on the
  * props that passed the floor; changes `props` in place:
  * - `theme` is dropped unless it is a component theme (`isComponentTheme`), which no YAML value is.
@@ -346,7 +374,9 @@ function relValue(value: unknown): unknown {
  * always-on floor, then the optional `policy` (see `SanitizePolicy`). Returns
  * a new object; `tag` comes back as a lower-case element name. A value that
  * cannot be turned into text (a map whose `toString` is not a function, or a
- * list holding one) is dropped; plain maps and lists pass. `style` passes
+ * list holding one) is dropped, and so is a class instance (a date, a set, a
+ * map, binary data, as YAML's explicit tags give them) or a list holding one,
+ * which React would write as junk text; plain maps and lists pass. `style` passes
  * only as a plain object and `className` only as text (a list is joined), since
  * React throws on any other `style` and the components split `className`. A
  * `style` comes back as a new map without the declarations React cannot set or
@@ -370,7 +400,7 @@ export function sanitizeSpecProps(
     }
     if (allowListMode && !isKnownProp(key, value, policy)) continue;
     // `style` and `className` are read below, never turned into text as they are.
-    if (key !== "style" && key !== "className" && throwsAsText(value)) continue;
+    if (key !== "style" && key !== "className" && (throwsAsText(value) || holdsInstance(value))) continue;
     const name = normalizeName(key);
     if (URL_PROPS.has(name) && !isSafeUrlValue(name, value, policy)) continue;
     if (key === "style") {
@@ -397,6 +427,10 @@ export function sanitizeSpecProps(
 export function expandShorthand(node: unknown): unknown {
   if (node == null || typeof node !== "object") return node;
   if (Array.isArray(node)) return node.map(expandShorthand);
+  // A class instance (a date, a set, a map, binary data, as YAML's explicit tags give them) stays as
+  // it is: walked as a map of its own keys, a date became `{}` (written as `[object Object]`) and
+  // binary data a map of props named `0`, `1`, ...
+  if (!isPlainObject(node)) return node;
 
   const obj = node as Record<string, unknown>;
   const entries = Object.entries(obj);
@@ -419,9 +453,10 @@ export function expandShorthand(node: unknown): unknown {
         spec.children = value;
       } else if (Array.isArray(value)) {
         spec.children = value.map(expandShorthand);
-      } else if (typeof value === "object") {
+      } else if (isPlainObject(value)) {
         Object.assign(spec, expandShorthand(value));
       }
+      // Any other value (a number, a boolean, a class instance) gives no content.
       return spec;
     }
   }

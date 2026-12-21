@@ -37,17 +37,11 @@ const TEXT_ATTRIBUTES: ReadonlySet<string> = new Set(["id", "colspan", "rowspan"
 const NOT_ATTRIBUTES: ReadonlySet<string> = new Set(["children", "ref", "style"]);
 
 /**
- * Plain data, as Markdoc, JSON and YAML give it: a list, or a map whose prototype is
- * `Object.prototype` or none. React writes such a value as junk or throws on it. Class instances (a
- * date, a URL) are not plain data, and neither are React's own objects (a component such as a
- * `forwardRef` given as `tag`, an element), which carry a symbol `$$typeof` no Markdown can write.
+ * One of React's own objects (an element, a component such as a `forwardRef` given as `tag`), which
+ * carry a symbol `$$typeof` no Markdown, JSON or YAML value can.
  */
-function isMapOrList(value: unknown): value is object {
-  if (typeof value !== "object" || value === null) return false;
-  if (Array.isArray(value)) return true;
-  if (typeof (value as { $$typeof?: unknown }).$$typeof === "symbol") return false;
-  const proto: unknown = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+function isReactObject(value: object): boolean {
+  return typeof (value as { $$typeof?: unknown }).$$typeof === "symbol";
 }
 
 /**
@@ -68,9 +62,10 @@ export function attributeText(value: unknown): string | undefined {
 
 /**
  * The props a renderer spreads onto its element, without the values React cannot write: a map, a
- * list, a symbol, NaN or Infinity under any name, and a boolean on an attribute that takes text
- * (`TEXT_ATTRIBUTES`). Strings, finite numbers, the other booleans (VaneUI props), `null`,
- * `undefined`, functions, class instances and React's own objects pass as they are, and so do
+ * list, a class instance (a date, a set, a map, a URL: React writes it as junk text, or a date in the
+ * time zone of the machine that renders it), a symbol, NaN or Infinity under any name, and a boolean
+ * on an attribute that takes text (`TEXT_ATTRIBUTES`). Strings, finite numbers, the other booleans
+ * (VaneUI props), `null`, `undefined`, functions and React's own objects pass as they are, and so do
  * `children`, `ref` and `style` (`NOT_ATTRIBUTES`). A `theme` that is not a component theme
  * (`isComponentTheme`) is dropped too, whatever its value: every renderer's element is a
  * `@vaneui/ui` component, which renders through the theme it is given in place of its own, and a
@@ -117,7 +112,7 @@ function isWritable(key: string, value: unknown): boolean {
     case "boolean":
       return !TEXT_ATTRIBUTES.has(key);
     case "object":
-      return !isMapOrList(value);
+      return value === null || isReactObject(value);
     default:
       return true;
   }
