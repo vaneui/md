@@ -22,6 +22,7 @@ import {
   mergeRendererTheme,
   type MdRendererTheme,
 } from '../rendererTheme';
+import { declarationsOf } from './styleProps';
 
 describe('rendererTheme — default visuals (regression)', () => {
   test('inline code renders with secondary appearance by default', () => {
@@ -395,6 +396,69 @@ describe('per-renderer override coverage — every plumbed renderer reads its sl
     );
     const col = container.firstChild as HTMLElement;
     expect(col).toHaveClass('items-center');
+  });
+
+  // A slot holds boolean props, `className` and `tag` (`SlotPropsOf`), never a `style`: the type has
+  // none, and a renderer sets `style` after spreading its slot, so a `style` that reaches a slot
+  // anyway (a theme built in JavaScript or read from JSON) does not reach the element. The slot's
+  // boolean props and `className` still apply. A style belongs on the node (a `transform` hook, an
+  // app's own node attribute), not in the theme.
+  test('a style in a slot does not reach the element; the slot\'s boolean props and className still apply', () => {
+    const content = [
+      '# Heading', '', 'Text with `code` and a [link](/x).', '', '> Quote', '',
+      '| Head {% width="40%" %} | Other |', '|---|---|', '| Cell | Cell |', '',
+      '```js', 'fence', '```',
+    ].join('\n');
+    const SLOTS = ['mdDocument', 'mdHeading', 'mdParagraph', 'mdCode', 'mdLink', 'mdBlockquote', 'mdTable', 'mdTh', 'mdFence'] as const;
+    // Built by a function, so the slot is no object literal and its `style` gets past the slot type,
+    // as it does in a theme written in JavaScript.
+    const slotOf = (slot: string, style?: React.CSSProperties) => ({
+      success: true,
+      className: `slot-${slot}`,
+      ...(style ? { style } : {}),
+    });
+    const themeOf = (style?: React.CSSProperties): MdRendererTheme => ({
+      mdDocument: slotOf('mdDocument', style),
+      mdHeading: slotOf('mdHeading', style),
+      mdParagraph: slotOf('mdParagraph', style),
+      mdCode: slotOf('mdCode', style),
+      mdLink: slotOf('mdLink', style),
+      mdBlockquote: slotOf('mdBlockquote', style),
+      mdTable: slotOf('mdTable', style),
+      mdTh: slotOf('mdTh', style),
+      mdFence: slotOf('mdFence', style),
+    });
+    /** Each slot's elements (the ones with the slot's class), with their appearance and inline declarations. */
+    const slotted = (root: HTMLElement) =>
+      Object.fromEntries(
+        SLOTS.map((slot) => {
+          const elements = [...root.querySelectorAll(`.slot-${slot}`)];
+          expect(elements.length).toBeGreaterThan(0);
+          return [slot, elements.map((element) => ({ appearance: element.getAttribute('data-appearance'), declarations: declarationsOf(element) }))];
+        }),
+      );
+
+    for (const MdEntry of [Md, ClientMd]) {
+      const { container: without, unmount } = render(<MdEntry content={content} rendererTheme={themeOf()} />);
+      const expected = slotted(without);
+      unmount();
+      for (const elements of Object.values(expected)) {
+        for (const { appearance } of elements) expect(appearance).toBe('success');
+      }
+
+      const styledRender = render(<MdEntry content={content} rendererTheme={themeOf({ color: 'red', outline: '1px solid red' })} />);
+      const withStyle = slotted(styledRender.container);
+      expect(withStyle).toEqual(expected);
+      for (const elements of Object.values(withStyle)) {
+        for (const { declarations } of elements) {
+          expect(declarations).not.toHaveProperty('color');
+          expect(declarations).not.toHaveProperty('outline');
+        }
+      }
+      expect(withStyle.mdCode.map(({ declarations }) => declarations)).toEqual([{ 'unicode-bidi': 'isolate' }]);
+      expect(withStyle.mdTh.map(({ declarations }) => declarations)).toEqual([{ width: '40%' }, {}]);
+      styledRender.unmount();
+    }
   });
 });
 

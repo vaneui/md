@@ -68,7 +68,10 @@ const PROBED = [
   'MdFence', 'MdError', 'MdErrorInline',
 ];
 
-/** Built-in renderers left out: they render no element of their own, or no default node renders them. */
+/**
+ * Built-in renderers left out: they render no element of their own, or no default node renders them.
+ * Each is rendered on its own, outside `<Md>`, below (`ON_ITS_OWN`).
+ */
 const NOT_PROBED = ['MdHardbreak', 'MdSoftbreak', 'MdInline', 'MdText'];
 
 /** Marks the element of each probed renderer (`data-probe`), and gives it `style` when one is passed. */
@@ -579,5 +582,190 @@ describe('a table header cell width React cannot write', () => {
     expect(header({ content: tableWithWidth('"40%"') })).toEqual({ width: '40%' });
     expect(header({ content: tableWithWidth('"40%"'), transform: widthHook(120) })).toEqual({ width: '120px' });
     expect(header({ content: tableWithWidth('"40%"'), transform: widthHook('10rem') })).toEqual({ width: '10rem' });
+  });
+});
+
+// Every built-in renderer on its own, outside `<Md>`: an app's own renderer that passes its props on
+// to a built-in, or a renderer listed in a `vaneui` fence registry, renders it with no `mdContext`
+// and with whatever `style` its caller gives it. The renderers the document above leaves out
+// (`NOT_PROBED`) are here too: no default node renders `MdText` or `MdInline`, but an app maps a node
+// to them (`{ text: { render: 'MdText' } }`) or renders them itself. Each renderer drops a `style`
+// that is not a map, and a declaration of a map React cannot set or write, and keeps the others, next
+// to the style it sets itself (inline code's isolation, a header cell's column width). The line and
+// space breaks render no element that takes props (`<br>`, a space), so they only have to render.
+
+interface OnItsOwn {
+  /** The key in `defaultComponents`. */
+  name: string;
+  /** What the case shows, when one renderer has more than one. */
+  label?: string;
+  /** The props it needs to render, without `style`. */
+  props: Record<string, unknown>;
+  /** The valid parent it renders in (a table row in a table, a list item in a list). */
+  within?: (element: React.ReactElement) => React.ReactElement;
+  /** It shows no text (a rule, an image, a break). */
+  noText?: true;
+}
+
+const inTable = (element: React.ReactElement) => <table>{element}</table>;
+const inBody = (element: React.ReactElement) => <table><tbody>{element}</tbody></table>;
+const inRow = (element: React.ReactElement) => <table><tbody><tr>{element}</tr></tbody></table>;
+const inHeadRow = (element: React.ReactElement) => <table><thead><tr>{element}</tr></thead></table>;
+
+/** Every entry of `defaultComponents`, with the props it needs; each one that shows text shows `Body`. */
+const ON_ITS_OWN: readonly OnItsOwn[] = [
+  { name: 'MdDocument', props: { children: <p>Body</p> } },
+  { name: 'MdHeading', props: { level: 2, children: 'Body' } },
+  { name: 'MdParagraph', props: { children: 'Body' } },
+  { name: 'MdHr', props: {}, noText: true },
+  { name: 'MdImage', props: { src: '/i.png', alt: 'Body' }, noText: true },
+  { name: 'MdFence', label: 'a code block', props: { content: 'Body', language: 'js' } },
+  { name: 'MdFence', label: 'a vaneui fence without a parser', props: { content: 'Card: Body', language: 'vaneui' } },
+  { name: 'MdBlockquote', props: { children: <p>Body</p> } },
+  { name: 'MdList', props: { children: <li>Body</li> } },
+  { name: 'MdItem', props: { children: 'Body' }, within: (element) => <ul>{element}</ul> },
+  { name: 'MdTable', props: { children: <tbody><tr><td>Body</td></tr></tbody> } },
+  { name: 'MdThead', props: { children: <tr><th>Body</th></tr> }, within: inTable },
+  { name: 'MdTbody', props: { children: <tr><td>Body</td></tr> }, within: inTable },
+  { name: 'MdTr', props: { children: <td>Body</td> }, within: inBody },
+  { name: 'MdTd', props: { children: 'Body' }, within: inRow },
+  { name: 'MdTh', props: { children: 'Body', width: '40%' }, within: inHeadRow },
+  { name: 'MdInline', props: { children: 'Body' } },
+  { name: 'MdText', label: 'its content', props: { content: 'Body' } },
+  { name: 'MdText', label: 'its children', props: { children: 'Body' } },
+  { name: 'MdStrong', props: { children: 'Body' } },
+  { name: 'MdEm', props: { children: 'Body' } },
+  { name: 'MdS', props: { children: 'Body' } },
+  { name: 'MdLink', props: { href: '/x', children: 'Body' } },
+  { name: 'MdCode', props: { content: 'Body' } },
+  { name: 'MdHardbreak', props: {}, noText: true },
+  { name: 'MdSoftbreak', props: {}, noText: true },
+  { name: 'MdError', props: { children: 'Body' } },
+  { name: 'MdErrorInline', props: { children: 'Body' } },
+];
+
+/** The renderers that put no props on an element of their own. */
+const WITHOUT_AN_ELEMENT = ['MdHardbreak', 'MdSoftbreak'];
+
+const caseName = ({ name, label }: OnItsOwn): string => (label ? `${name}, ${label}` : name);
+
+/** The renderer of `entry` as `defaultComponents` holds it, on its own, marked `data-probe` and given `style` when one is passed. */
+const onItsOwn = (entry: OnItsOwn, ...style: [unknown?]): React.ReactElement => {
+  const Renderer = defaultComponents[entry.name as keyof typeof defaultComponents] as React.FC<Record<string, unknown>>;
+  const props = { ...entry.props, 'data-probe': entry.name, ...(style.length > 0 ? { style: style[0] } : {}) };
+  const element = <Renderer {...props} />;
+  return entry.within ? entry.within(element) : element;
+};
+
+/** The rendered renderer: its text is there and no element has an indexed style key; its probed element's declarations, if it has one. */
+const ownDeclarations = (entry: OnItsOwn, root: HTMLElement): Record<string, string> | undefined => {
+  if (!entry.noText) expect(root.textContent).toContain('Body');
+  for (const element of root.querySelectorAll('*')) expect(indexedStyleKeys(element)).toEqual([]);
+  const probedElements = [...root.querySelectorAll('[data-probe]')];
+  if (WITHOUT_AN_ELEMENT.includes(entry.name)) {
+    expect(probedElements).toEqual([]);
+    for (const element of root.querySelectorAll('*')) expect(declarationsOf(element)).toEqual({});
+    return undefined;
+  }
+  expect(probedElements.map((element) => element.getAttribute('data-probe'))).toEqual([entry.name]);
+  return declarationsOf(probedElements[0]);
+};
+
+/** What the renderer's element has without a style (`undefined` for a break). */
+const ownBaseline = (entry: OnItsOwn): Record<string, string> | undefined => {
+  const { container, unmount } = render(onItsOwn(entry));
+  const declarations = ownDeclarations(entry, container);
+  unmount();
+  return declarations;
+};
+
+/** `baseline` with `KEPT_DECLARATIONS` (`undefined` stays `undefined`: a break takes no style). */
+const ownWithKept = (declarations: Record<string, string> | undefined) =>
+  declarations && { ...declarations, ...KEPT_DECLARATIONS };
+
+/** Server markup that renders, with no indexed property, no key React cannot set and no value it cannot write, read back the way a browser reads it. */
+const ownServerMarkup = (element: React.ReactElement): HTMLElement => {
+  let html = '';
+  expect(() => {
+    html = renderToStaticMarkup(element);
+  }).not.toThrow();
+  expect(indexedStyles(html)).toEqual([]);
+  expect(unsettableStyleNames(html)).toEqual([]);
+  expect(unwrittenStyleDeclarations(html)).toEqual([]);
+  const host = document.createElement('div');
+  host.innerHTML = html;
+  return host;
+};
+
+const ON_ITS_OWN_CASES = ON_ITS_OWN.map((entry) => [caseName(entry), entry] as const);
+
+describe('every built-in renderer on its own, outside <Md>, given a style', () => {
+  browserStyleDeclarations();
+  failOnConsoleError();
+
+  test('the cases are every entry of defaultComponents', () => {
+    expect([...new Set(ON_ITS_OWN.map(({ name }) => name))].sort()).toEqual(Object.keys(defaultComponents).sort());
+  });
+
+  test('without a style, inline code has its isolation and a table header cell its column width, and nothing else has a style', () => {
+    const styled = Object.fromEntries(
+      ON_ITS_OWN.map((entry) => [caseName(entry), ownBaseline(entry)] as const).filter(
+        ([, declarations]) => declarations && Object.keys(declarations).length > 0,
+      ),
+    );
+    expect(styled).toEqual({ MdCode: { 'unicode-bidi': 'isolate' }, MdTh: { width: '40%' } });
+  });
+
+  describe.each(ON_ITS_OWN_CASES)('%s', (_name, entry) => {
+    test.each(STYLES_NOT_A_MAP)('%s: dropped, and it renders (client)', (_kind, style) => {
+      const expected = ownBaseline(entry);
+      const { container } = render(onItsOwn(entry, style));
+      expect(ownDeclarations(entry, container)).toEqual(expected);
+    });
+
+    test.each(STYLES_NOT_A_MAP)('%s: dropped, and it renders (server markup)', (_kind, style) => {
+      const expected = ownBaseline(entry);
+      expect(ownDeclarations(entry, ownServerMarkup(onItsOwn(entry, style)))).toEqual(expected);
+    });
+
+    test.each(MAPS_WITH_KEYS_REACT_CANNOT_SET)('%s: dropped; the other declarations are kept (client)', (_kind, map) => {
+      const expected = ownWithKept(ownBaseline(entry));
+      const style = { ...map };
+      const { container } = render(onItsOwn(entry, style));
+      expect(ownDeclarations(entry, container)).toEqual(expected);
+      expect(style).toEqual(map);
+    });
+
+    test.each(MAPS_WITH_KEYS_REACT_CANNOT_SET)('%s: dropped; the other declarations are kept (server markup)', (_kind, map) => {
+      const expected = ownWithKept(ownBaseline(entry));
+      expect(ownDeclarations(entry, ownServerMarkup(onItsOwn(entry, { ...map })))).toEqual(expected);
+    });
+
+    test.each(STYLE_VALUES_REACT_CANNOT_WRITE)(
+      'a declaration whose value is $kind: dropped; the other declarations are kept, and the map given is left as it was (client)',
+      ({ value }) => {
+        const expected = ownWithKept(ownBaseline(entry));
+        const style = withStyleValue(value);
+        const { container } = render(onItsOwn(entry, style));
+        expect(ownDeclarations(entry, container)).toEqual(expected);
+        expect(style).toEqual(withStyleValue(value));
+      },
+    );
+
+    test.each(STYLE_VALUES_REACT_CANNOT_WRITE)(
+      'a declaration whose value is $kind: dropped; the other declarations are kept (server markup)',
+      ({ value }) => {
+        const expected = ownWithKept(ownBaseline(entry));
+        expect(ownDeclarations(entry, ownServerMarkup(onItsOwn(entry, withStyleValue(value))))).toEqual(expected);
+      },
+    );
+
+    test("React's own value types: kept, and written as React writes them (control, client and server markup)", () => {
+      const baselineDeclarations = ownBaseline(entry);
+      const expected = baselineDeclarations && { ...baselineDeclarations, ...DECLARATIONS_OF_REACT_VALUE_TYPES };
+      const { container } = render(onItsOwn(entry, { ...STYLE_OF_REACT_VALUE_TYPES }));
+      expect(ownDeclarations(entry, container)).toEqual(expected);
+      expect(ownDeclarations(entry, ownServerMarkup(onItsOwn(entry, { ...STYLE_OF_REACT_VALUE_TYPES })))).toEqual(expected);
+    });
   });
 });
