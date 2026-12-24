@@ -13,10 +13,13 @@ import { untrustedPreset } from '../preset';
 import { strictSanitizePolicy } from '../sanitize';
 import { renderSpec, sanitizeSpecProps, type ComponentRegistry } from '../spec';
 import type { MdProps } from '../types';
+import { asRegistry } from './asRegistry';
 import {
+  AS_PROP_PAYLOADS,
   CHILD_PROP_PAYLOADS,
   fence,
   NODELESS_VALUES,
+  NOT_AN_ELEMENT_VALUES,
   TEXTLESS_PROP_PAYLOADS,
   TEXTLESS_VALUES,
   THEME_VALUES,
@@ -558,5 +561,80 @@ describe('MdStream, a vaneui fence streamed one character at a time, with an ico
     expect(errors).toEqual([]);
     sameDom(container, clientDom(<Md {...props} content={content} />));
     sameDom(container, clientDom(<Md {...props} content={childStreamDocument()} />));
+  });
+});
+
+// `as` is the new name of the `tag` prop in the next minor of `@vaneui/ui`. A `tag` that names no element, or
+// none a fence may use, is dropped at every level, whatever its type; an `as` was passed on at the
+// floor. A component that renders its `as` (`asRegistry`) threw "Element type is invalid" on a
+// number, a boolean, a map or a list, and the browser refused a name with a space in it, so the whole
+// document rendered nothing. It is dropped like the same `tag`: the component renders the element it
+// renders without it, or the one its own `tag` names. The installed `@vaneui/ui` does not know `as` and
+// writes it as an attribute: there it leaves nothing on the element.
+
+const AS_CASES = AS_PROP_PAYLOADS.flatMap((payload) =>
+  NOT_AN_ELEMENT_VALUES.map(([kind, value]) => [payload.name, kind, payload, value] as const),
+);
+
+describe.each(LEVELS)('a vaneui fence `as` that names no element, at %s', (_level, levelProps) => {
+  failOnConsoleError();
+
+  describe('on components that render their `as`', () => {
+    const props = { ...base, ...levelProps, components: asRegistry };
+
+    describe.each(CLIENT_RENDERERS)('%s', (_name, renderMd) => {
+      test.each(AS_CASES)('%s, holding %s: dropped; the component and the document render as without it', (_name, _kind, payload, value) => {
+        const expected = clientHtml(renderMd({ ...props, content: documentWith(payload.without) }));
+        expect(clientHtml(renderMd({ ...props, content: documentWith(payload.yaml(value)) }))).toBe(expected);
+      });
+    });
+
+    describe.each(SERVER_RENDERERS)('server markup of %s', (_name, renderMd) => {
+      test.each(AS_CASES)('%s, holding %s: dropped; the component and the document render as without it', (_name, _kind, payload, value) => {
+        const expected = serverHtml(renderMd({ ...props, content: documentWith(payload.without) }));
+        expect(serverHtml(renderMd({ ...props, content: documentWith(payload.yaml(value)) }))).toBe(expected);
+      });
+    });
+  });
+
+  describe('on the installed components, which do not know `as`', () => {
+    test.each(AS_CASES)('%s, holding %s: dropped; renders as without it (client and server markup)', (_name, _kind, payload, value) => {
+      const props = { ...base, ...levelProps };
+      expect(clientHtml(<Md {...props} content={documentWith(payload.yaml(value))} />)).toBe(clientHtml(<Md {...props} content={documentWith(payload.without)} />));
+      expect(serverHtml(<Md {...props} content={documentWith(payload.yaml(value))} />)).toBe(serverHtml(<Md {...props} content={documentWith(payload.without)} />));
+    });
+  });
+});
+
+/** Every `as` payload's fence, each holding `value`, with a paragraph between them. */
+const asStreamDocument = (value?: string): string =>
+  [
+    'Before.',
+    ...AS_PROP_PAYLOADS.flatMap((payload) => [fence(value === undefined ? payload.without : payload.yaml(value)), `After ${payload.name}.`]),
+    'After the fence.',
+  ].join('\n\n');
+
+describe('MdStream, a vaneui fence streamed one character at a time, with an `as` that names no element', () => {
+  failOnConsoleError();
+
+  test.each([
+    ['script', 'script'],
+    ['a name with a space before it', '" section"'],
+    ['a number', '12'],
+    ['a map', '{a: 1}'],
+    ['a list', '[script]'],
+    ['a map shaped like a Markdoc tag', '{$$mdtype: Tag, name: script, children: ["alert(1)"]}'],
+  ])('%s: no step throws or shows an error, and it ends equal to <Md> and to the fences without it', (_kind, value) => {
+    const props = { ...base, components: asRegistry };
+    const content = asStreamDocument(value);
+    const { container, rerender } = render(<MdStream {...props} content="" />);
+    const errors: Array<[number, string]> = [];
+    for (let end = 1; end <= content.length; end++) {
+      act(() => rerender(<MdStream {...props} content={content.slice(0, end)} />));
+      if (ERROR_TEXT.test(container.textContent ?? '')) errors.push([end, JSON.stringify(content.slice(0, end).split('\n').pop())]);
+    }
+    expect(errors).toEqual([]);
+    sameDom(container, clientDom(<Md {...props} content={content} />));
+    sameDom(container, clientDom(<Md {...props} content={asStreamDocument()} />));
   });
 });
