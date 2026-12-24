@@ -20,6 +20,16 @@ export function registeredComponent(registry: Readonly<Record<string, unknown>>,
   return renderable ? (value as React.ElementType) : undefined;
 }
 
+/**
+ * The names of the prop that says which element a `@vaneui/ui` component renders: `tag`, and `as`,
+ * its new name. They are one prop: a `vaneui` fence (`sanitizeSpecProps`) and a built-in renderer
+ * (`writableProps`) check both the same way, each under the name it was given, since a component
+ * that knows `as` renders it before `tag`. A release of `@vaneui/ui` that does not know `as` writes
+ * it as an attribute. The renderers set `tag`, which every supported release knows. Internal: no
+ * entry exports it.
+ */
+export const ELEMENT_PROPS: ReadonlySet<string> = new Set(["tag", "as"]);
+
 /** A property as JavaScript finds it on `target` or its prototypes, read without running a getter. */
 export function propertyOf(target: object, key: PropertyKey): PropertyDescriptor | undefined {
   for (let owner: object | null = target; owner !== null; owner = Object.getPrototypeOf(owner) as object | null) {
