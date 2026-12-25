@@ -8,13 +8,17 @@ the release commit.
 
 ## Unreleased
 
+## 1.7.2
+
+`2026-12-25`
+
 ### Security
 
-- `as` in a `vaneui` fence is now checked like `tag`. A coming version of `@vaneui/ui` adds `as` as
-  the new name of the `tag` prop. Unless the prop allow-list was on (`untrustedPreset`,
-  `strictSanitizePolicy`), a fence passed `as` on unchecked, so with that version `as: script` would
-  render a `<script>`, and `as: iframe` or `as: style` those elements. Install this release before
-  that version of `@vaneui/ui`, or together with it.
+- `as` in a `vaneui` fence is now checked like `tag`. `@vaneui/ui` 1.17.0 adds `as` as the new name
+  of the `tag` prop. Unless the prop allow-list was on (`untrustedPreset`, `strictSanitizePolicy`), a
+  fence passed `as` on unchecked, so with that version `as: script` would render a `<script>`, and
+  `as: iframe` or `as: style` those elements. Install this release before `@vaneui/ui` 1.17.0, or
+  together with it.
 - `as` in a fence now takes the same elements as `tag`. Any other value is dropped, also on your own
   registry components. To let a fence name other elements, set a policy's `allowedTags`. When a fence
   sets both `tag` and `as`, each is checked on its own.
