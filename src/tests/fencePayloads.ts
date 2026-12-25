@@ -11,7 +11,7 @@ export interface FencePayload {
   warns?: boolean;
 }
 
-/** Element names the `tag` prop must never produce, in the casings a fence can spell them. */
+/** Element names the `tag` prop and `as`, its new name, must never produce, in the casings a fence can spell them. */
 export const FORBIDDEN_TAGS: readonly string[] = [
   'script', 'SCRIPT', 'Script',
   'style', 'iframe', 'IFRAME', 'frame', 'frameset', 'object', 'embed', 'applet',
@@ -22,7 +22,8 @@ export const FORBIDDEN_TAGS: readonly string[] = [
 /** Object.prototype keys: a lookup into a plain object would find a value for each. */
 export const INHERITED_KEYS: readonly string[] = ['constructor', 'toString', '__proto__', 'valueOf', 'hasOwnProperty'];
 
-export const PAYLOADS: readonly FencePayload[] = [
+/** The payloads as a fence writes them with the `tag` prop, and those that name no element. */
+const BASE_PAYLOADS: readonly FencePayload[] = [
   { name: 'script element through tag', yaml: 'Text:\n  tag: script\n  children: "alert(document.domain)"' },
   { name: 'iframe with srcDoc', yaml: 'Card:\n  tag: iframe\n  srcDoc: "<script>alert(1)</script>"' },
   { name: 'srcdoc in lower case', yaml: 'Card:\n  srcdoc: "<script>alert(1)</script>"' },
@@ -39,6 +40,48 @@ export const PAYLOADS: readonly FencePayload[] = [
   { name: 'props smuggled under __proto__', yaml: 'Card:\n  __proto__:\n    dangerouslySetInnerHTML:\n      __html: "<img src=x onerror=alert(1)>"\n    tag: script\n  children: x' },
   ...FORBIDDEN_TAGS.map((tag) => ({ name: `tag: ${tag}`, yaml: `Text:\n  tag: ${tag}\n  children: x` })),
 ];
+
+/** A line of a fence's YAML that sets the `tag` prop. */
+const TAG_LINE = /^(\s*)tag: /gm;
+
+/**
+ * `as` is the new name of the `tag` prop: the next minor of `@vaneui/ui` adds it to every component, and
+ * renders the element it names, before the one `tag` names. The floor checked `tag` alone and
+ * passed `as` on like any prop it does not know, so with that `@vaneui/ui` each of these fences
+ * rendered the element, or stopped the document (`as: true`, a list). They are every payload above
+ * that uses `tag`, with `as` in its place, and the ways only two names or a flag give. The tests
+ * run them with components that render their `as` (`asRegistry.ts`) as well as with the installed ones.
+ */
+export const AS_PAYLOADS: readonly FencePayload[] = [
+  ...BASE_PAYLOADS.filter(({ yaml }) => yaml.match(TAG_LINE)).map((payload) => {
+    const name = payload.name.replace(/\btag\b/, 'as');
+    return { ...payload, name: name === payload.name ? `${name}, with as for tag` : name, yaml: payload.yaml.replace(TAG_LINE, '$1as: ') };
+  }),
+  { name: 'as in the verbose form', yaml: 'component: Text\nas: script\nchildren: "alert(1)"' },
+  { name: 'as on a Text in a Card, next to a sibling', yaml: 'Card:\n  - Text:\n      as: script\n      text: "alert(1)"\n  - Text: next' },
+  // `Text as: script` is the component `Text` with the flag `as` (true) and the text "script".
+  { name: 'as as a flag of the shorthand form', yaml: 'Text as: script' },
+  { name: 'as as a flag, with a map', yaml: 'Text as:\n  children: x' },
+  { name: 'as after a safe tag', yaml: 'Text:\n  tag: section\n  as: script\n  children: "alert(1)"' },
+  { name: 'as before a safe tag', yaml: 'Text:\n  as: script\n  tag: section\n  children: "alert(1)"' },
+  { name: 'two forbidden elements, tag and as', yaml: 'Text:\n  tag: script\n  as: iframe\n  children: x' },
+  { name: 'a safe as after a forbidden tag', yaml: 'Text:\n  tag: script\n  as: section\n  children: "alert(1)"' },
+  { name: 'as as a list', yaml: 'Text:\n  as: [script]\n  children: "alert(1)"' },
+  { name: 'as with a space before the name', yaml: 'Text:\n  as: " script"\n  children: "alert(1)"' },
+  { name: 'as with a tab and a newline in the name', yaml: 'Text:\n  as: "scr\\tipt\\n"\n  children: "alert(1)"' },
+];
+
+/**
+ * Other spellings of the two names. No component reads them, so they stay inert attributes, which
+ * React warns about (these passed before `as` was checked too).
+ */
+const SPELLED_PAYLOADS: readonly FencePayload[] = ['TAG', 'Tag', 'AS', 'As'].map((name) => ({
+  name: `${name}: script`,
+  yaml: `Text:\n  ${name}: script\n  children: "alert(1)"`,
+  warns: true,
+}));
+
+export const PAYLOADS: readonly FencePayload[] = [...BASE_PAYLOADS, ...AS_PAYLOADS, ...SPELLED_PAYLOADS];
 
 /** Elements no payload may produce (lower case; compare against lower-cased markup). */
 export const FORBIDDEN_ELEMENTS: readonly string[] = [...new Set(FORBIDDEN_TAGS.map((tag) => tag.toLowerCase())), 'img'];
@@ -380,4 +423,62 @@ export const CLASS_INSTANCE_FENCE_PAYLOADS: ReadonlyArray<{ name: string; yaml: 
   { name: 'a Buffer as a title', yaml: 'Text:\n  title: !!binary aGVsbG8=\n  text: hi' },
   { name: 'a Set holding a tag shape as children', yaml: 'Text:\n  children: !!set {? {$$mdtype: Tag, name: script, children: [x]}}' },
   { name: 'a Date in a list of children', yaml: 'Card:\n  - !!timestamp 2001-12-14\n  - Text: after' },
+];
+
+/**
+ * Values of a fence's `as` that name no element, or none a fence may use: each is dropped, like the
+ * same `tag`, and the component renders the element it renders without it. At the floor each
+ * reached the component as it was: a component that renders its `as` threw on a number, a boolean, a
+ * map or a list ("Element type is invalid") and on a name with a space in it, and the whole
+ * document rendered nothing; `null` hid the `tag` next to it.
+ */
+export const NOT_AN_ELEMENT_VALUES: ReadonlyArray<[kind: string, yaml: string]> = [
+  ['script', 'script'],
+  ['script in upper case', 'SCRIPT'],
+  ['an element that is no text element (form)', 'form'],
+  ['a custom element', 'my-widget'],
+  ['the name of a component', 'Card'],
+  ['a name with a space before it', '" section"'],
+  ['a name with a line break after it', '"section\\n"'],
+  ['two names', 'section script'],
+  ['an empty string', '""'],
+  ['null', 'null'],
+  ['a number', '1'],
+  ['zero', '0'],
+  ['NaN', '.nan'],
+  ['Infinity', '.inf'],
+  ['true', 'true'],
+  ['false', 'false'],
+  ['a map', '{a: 1}'],
+  ['an empty map', '{}'],
+  ['a map that reads as a component', '{Text: script}'],
+  ['a list holding a forbidden element', '[script]'],
+  ['a list holding a safe element', '[section]'],
+  ['an empty list', '[]'],
+  ['a map shaped like a Markdoc tag', '{$$mdtype: Tag, name: script, attributes: {}, children: ["alert(1)"]}'],
+  ['a map shaped like a React element', '{$$typeof: react.element, type: script, props: {children: x}}'],
+  ...INHERITED_KEYS.map((key): [string, string] => [`the inherited name ${key}`, key]),
+  // Dropped before `as` was checked too: values that cannot be text, and class instances.
+  ['a map whose own toString is a number', '{toString: 1}'],
+  ['a map whose own toString is an element name', '{toString: script}'],
+  ['a Date', '!!timestamp 2001-12-14'],
+  ['a Set holding an element name', '!!set {? script}'],
+  ['a Map', '!!omap [{script: 1}]'],
+  ['a Buffer of an element name', '!!binary c2NyaXB0'],
+];
+
+/** Fences whose component has an `as` holding a value of `NOT_AN_ELEMENT_VALUES`, and the same fence without it. */
+export const AS_PROP_PAYLOADS: readonly TextlessPropPayload[] = [
+  { name: 'as on a Text', yaml: (v) => `Text:\n  as: ${v}\n  text: hi`, without: 'Text:\n  text: hi' },
+  {
+    name: 'as on a Text in a Card, next to a sibling, in the verbose form',
+    yaml: (v) => `component: Card\nchildren:\n  - component: Text\n    as: ${v}\n    text: hi\n  - component: Text\n    text: next`,
+    without: 'component: Card\nchildren:\n  - component: Text\n    text: hi\n  - component: Text\n    text: next',
+  },
+  // Each name is checked on its own: a dropped `as` leaves the element its `tag` names.
+  {
+    name: 'as on a Card, next to a safe tag',
+    yaml: (v) => `Card:\n  tag: section\n  as: ${v}\n  children: Body`,
+    without: 'Card:\n  tag: section\n  children: Body',
+  },
 ];

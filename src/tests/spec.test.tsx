@@ -1,11 +1,12 @@
 import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { renderSpec, expandShorthand, collapseShorthand, sanitizeSpecProps, ComponentRegistry } from '../spec';
-import { strictSanitizePolicy } from '../sanitize';
+import { strictSanitizePolicy, type SanitizePolicy } from '../sanitize';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Md } from '../components/md';
 import { parseYamlFrontmatter } from '../yaml';
 import { defaultRegistry } from '../registry';
+import { asRegistry } from './asRegistry';
 import { untrustedPreset } from '../preset';
 import type { MdProps } from '../types';
 import { MdStream } from '../stream';
@@ -1006,5 +1007,198 @@ describe('sanitizeSpecProps — URL props', () => {
     expect(sanitizeSpecProps({ href: `${' \t'.repeat(200_000)}javascript:alert(1)` })).toEqual({});
     expect(sanitizeSpecProps({ srcSet: `${','.repeat(200_000)}javascript:alert(1)` })).toEqual({});
     expect(performance.now() - start).toBeLessThan(1000);
+  });
+});
+
+// `as` is the new name of the `tag` prop: the next minor of `@vaneui/ui` adds it to every component (`tag`
+// keeps working, and `as` wins when both are given). `sanitizeSpecProps` checked `tag` alone and
+// passed `as` on like any prop it does not know, so with that `@vaneui/ui` a fence's `as: script` would
+// render a <script>. The two names are one prop: the same check, under the name it was written in.
+
+/** Element names the `tag` prop takes at the floor. */
+const SAFE_ELEMENTS = [
+  'div', 'p', 'section', 'article', 'aside', 'header', 'footer', 'main', 'nav', 'blockquote', 'figure', 'pre', 'details', 'summary',
+  'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'dl', 'dt', 'dd', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
+  'a', 'code', 'em', 'kbd', 'mark', 'small', 'span', 'strong', 'time', 'img',
+];
+
+/** Element names it never takes at the floor, and strings that name no element. */
+const REFUSED_NAMES = [
+  'script', 'SCRIPT', 'Script', 'style', 'iframe', 'frame', 'frameset', 'object', 'embed', 'applet', 'link', 'meta', 'base',
+  'template', 'noscript', 'slot', 'portal', 'fencedframe', 'html', 'head', 'body', 'title', 'svg', 'math',
+  'form', 'input', 'button', 'textarea', 'select', 'option', 'fieldset',
+  'my-widget', 'Card', '', ' ', ' section', 'section ', 'sec\ntion', 'section script', 'section>', 'constructor', '__proto__', 'toString', 'valueOf', 'hasOwnProperty',
+];
+
+/** Values that are not strings: from YAML (class instances from its explicit tags), or from an app that calls the function itself. */
+const NOT_NAMES: ReadonlyArray<[string, unknown]> = [
+  ['null', null],
+  ['undefined', undefined],
+  ['true', true],
+  ['false', false],
+  ['a number', 1],
+  ['zero', 0],
+  ['NaN', NaN],
+  ['a map', { a: 1 }],
+  ['an empty map', {}],
+  ['a map whose toString is an element name', { toString: 'section' }],
+  ['a map whose toString gives an element name', { toString: () => 'section' }],
+  ['a map without a prototype', Object.create(null)],
+  ['a list holding a safe element', ['section']],
+  ['a list holding a forbidden element', ['script']],
+  ['an empty list', []],
+  ['a map shaped like a Markdoc tag', { $$mdtype: 'Tag', name: 'script', attributes: {}, children: ['alert(1)'] }],
+  ['a Date', new Date(0)],
+  ['a Set', new Set(['section'])],
+  ['a Map', new Map([['section', 1]])],
+  ['binary data', new Uint8Array([115])],
+  ['a String object', Object('section')],
+  ['a symbol', Symbol('section')],
+  ['a function', () => null],
+  ['a React element', <script key="x" />],
+  ['a React component', React.forwardRef(() => null)],
+];
+
+describe('sanitizeSpecProps — `as` is checked like `tag`', () => {
+  it.each(SAFE_ELEMENTS)('keeps as: %s, under the name `as`', (name) => {
+    expect(sanitizeSpecProps({ as: name })).toEqual({ as: name });
+  });
+
+  it('returns it in lower case', () => {
+    expect(sanitizeSpecProps({ as: 'H2' })).toEqual({ as: 'h2' });
+    expect(sanitizeSpecProps({ as: 'Section' })).toEqual({ as: 'section' });
+    expect(sanitizeSpecProps({ as: 'BLOCKQUOTE' })).toEqual({ as: 'blockquote' });
+  });
+
+  it.each(REFUSED_NAMES.map((name) => [JSON.stringify(name), name]))('drops as: %s', (_label, name) => {
+    expect(sanitizeSpecProps({ as: name, keep: 1 })).toEqual({ keep: 1 });
+  });
+
+  it.each(NOT_NAMES)('drops an `as` that is %s', (_kind, value) => {
+    const out = sanitizeSpecProps({ as: value, keep: 1 });
+    expect(Object.keys(out)).toEqual(['keep']);
+  });
+
+  it.each([
+    [{ tag: 'section', as: 'script' }, { tag: 'section' }],
+    [{ as: 'script', tag: 'section' }, { tag: 'section' }],
+    [{ tag: 'script', as: 'section' }, { as: 'section' }],
+    [{ as: 'section', tag: 'script' }, { as: 'section' }],
+    [{ tag: 'H2', as: 'H3' }, { tag: 'h2', as: 'h3' }],
+    [{ tag: 'script', as: 'iframe' }, {}],
+    [{ tag: 'section', as: null }, { tag: 'section' }],
+    [{ tag: 'section', as: true }, { tag: 'section' }],
+    [{ tag: ['section'], as: 'section' }, { as: 'section' }],
+  ] as Array<[Record<string, unknown>, Record<string, unknown>]>)('checks each on its own when both are given: %j gives %j', (props, expected) => {
+    const copy = { ...props };
+    const out = sanitizeSpecProps(props);
+    expect(out).toEqual(expected);
+    // `toEqual` ignores a key that holds `undefined`, which `as` would still win with.
+    expect(Object.keys(out).sort()).toEqual(Object.keys(expected).sort());
+    expect(props).toEqual(copy);
+  });
+
+  // The same rules at every level: whatever `tag` gives, `as` gives under its own name.
+  const LEVELS: ReadonlyArray<[string, SanitizePolicy | undefined]> = [
+    ['no policy', undefined],
+    ['an empty policy', {}],
+    ['allowedProtocols only', { allowedProtocols: ['https:'] }],
+    ['allowedTags', { allowedTags: ['section', 'form', 'my-widget', 'script', 'iframe', 'svg'] }],
+    ['an empty allowedTags', { allowedTags: [] }],
+    ['strictSanitizePolicy', strictSanitizePolicy],
+    ['untrustedPreset', untrustedPreset.sanitize],
+    ['strictSanitizePolicy with allowedTags', { ...strictSanitizePolicy, allowedTags: ['section', 'form', 'script'] }],
+    ['strictSanitizePolicy with allowedProps: ["tag"]', { ...strictSanitizePolicy, allowedProps: ['tag'] }],
+    ['strictSanitizePolicy with both names in allowedProps', { ...strictSanitizePolicy, allowedProps: ['tag', 'as'] }],
+    ['blockedProps: ["tag"]', { blockedProps: ['tag'] }],
+    ['blockedProps with both names', { blockedProps: ['tag', 'as'] }],
+  ];
+
+  it.each(LEVELS)('gives what the same `tag` gives, with %s', (_level, policy) => {
+    const values: unknown[] = [...SAFE_ELEMENTS, 'H2', ...REFUSED_NAMES, ...NOT_NAMES.map(([, value]) => value)];
+    const differing = values.flatMap((value) => {
+      const byTag = sanitizeSpecProps({ tag: value }, policy);
+      const byAs = sanitizeSpecProps({ as: value }, policy);
+      const expected = 'tag' in byTag ? { as: byTag.tag } : {};
+      const same = Object.keys(byAs).join() === Object.keys(expected).join() && Object.is(byAs.as, expected.as);
+      return same ? [] : [[String(typeof value === 'object' && value !== null ? 'an object' : typeof value === 'symbol' ? 'a symbol' : value), byAs]];
+    });
+    expect(differing).toEqual([]);
+  });
+});
+
+describe('SanitizePolicy — `tag` and `as` are one prop', () => {
+  it('allow-list mode drops both', () => {
+    for (const policy of [{ knownPropsOnly: true }, strictSanitizePolicy, untrustedPreset.sanitize]) {
+      expect(sanitizeSpecProps({ tag: 'section', as: 'section', title: 't' }, policy)).toEqual({ title: 't' });
+    }
+  });
+
+  it('allowedTags replaces the built-in list for both, and re-enables both in allow-list mode', () => {
+    const allowedTags = ['section', 'form', 'my-widget', 'script', 'iframe', 'svg'];
+    for (const policy of [{ allowedTags }, { knownPropsOnly: true, allowedTags }]) {
+      expect(sanitizeSpecProps({ as: 'section' }, policy)).toEqual({ as: 'section' });
+      expect(sanitizeSpecProps({ as: 'FORM' }, policy)).toEqual({ as: 'form' });
+      expect(sanitizeSpecProps({ as: 'my-widget' }, policy)).toEqual({ as: 'my-widget' });
+      expect(sanitizeSpecProps({ as: 'div' }, policy)).toEqual({});
+      expect(sanitizeSpecProps({ tag: 'form', as: 'section' }, policy)).toEqual({ tag: 'form', as: 'section' });
+      // The floor: never honoured, even when listed.
+      for (const name of ['script', 'SCRIPT', 'iframe', 'svg']) expect(sanitizeSpecProps({ as: name }, policy)).toEqual({});
+    }
+  });
+
+  it.each([['tag'], ['as']])('listing "%s" in allowedProps re-enables both, with the built-in list', (name) => {
+    const policy = { ...strictSanitizePolicy, allowedProps: [name] };
+    expect(sanitizeSpecProps({ tag: 'section' }, policy)).toEqual({ tag: 'section' });
+    expect(sanitizeSpecProps({ as: 'section' }, policy)).toEqual({ as: 'section' });
+    expect(sanitizeSpecProps({ tag: 'H2', as: 'H3' }, policy)).toEqual({ tag: 'h2', as: 'h3' });
+    for (const value of ['script', 'iframe', 'form', 'constructor', 1, true, null, ['section'], { a: 1 }]) {
+      expect(sanitizeSpecProps({ tag: value, as: value }, policy)).toEqual({});
+    }
+  });
+
+  it.each([['tag'], ['as']])('listing "%s" in blockedProps drops both, at the floor and when the policy re-enables them', (name) => {
+    for (const policy of [
+      { blockedProps: [name] },
+      { blockedProps: [name], allowedTags: ['section'] },
+      { ...strictSanitizePolicy, blockedProps: [name], allowedTags: ['section'] },
+      { ...strictSanitizePolicy, blockedProps: [name], allowedProps: ['tag'] },
+      { ...strictSanitizePolicy, blockedProps: [name], allowedProps: ['as'] },
+    ]) {
+      expect(sanitizeSpecProps({ tag: 'section' }, policy)).toEqual({});
+      expect(sanitizeSpecProps({ as: 'section' }, policy)).toEqual({});
+      expect(sanitizeSpecProps({ tag: 'section', as: 'section', title: 't' }, policy)).toEqual({ title: 't' });
+    }
+  });
+
+  it('blocking or allowing another prop changes neither name', () => {
+    expect(sanitizeSpecProps({ tag: 'section', as: 'article' }, { blockedProps: ['className'] })).toEqual({ tag: 'section', as: 'article' });
+    expect(sanitizeSpecProps({ tag: 'section', as: 'article' }, { knownPropsOnly: true, allowedProps: ['className'] })).toEqual({});
+  });
+});
+
+describe('renderSpec — `as` on components that render it', () => {
+  const elementOf = (spec: Record<string, unknown>, sanitize?: SanitizePolicy): string | undefined => {
+    const { container, unmount } = render(<>{renderSpec(spec, asRegistry, { sanitize })}</>);
+    expect(container.textContent).toBe('Body');
+    const name = container.firstElementChild?.tagName.toLowerCase();
+    unmount();
+    return name;
+  };
+
+  it('renders a safe element, and the default one for a forbidden or unusable name', () => {
+    expect(elementOf({ component: 'Card', as: 'section', text: 'Body' })).toBe('section');
+    expect(elementOf({ component: 'Card', tag: 'article', as: 'section', text: 'Body' })).toBe('section');
+    expect(elementOf({ component: 'Card', as: 'iframe', text: 'Body' })).toBe('div');
+    expect(elementOf({ component: 'Card', tag: 'article', as: 'iframe', text: 'Body' })).toBe('article');
+    expect(elementOf({ component: 'Card', as: { a: 1 }, text: 'Body' })).toBe('div');
+    expect(elementOf({ 'Card as': { text: 'Body' } })).toBe('div');
+  });
+
+  it('a widened strict policy renders a listed element', () => {
+    const policy = { ...strictSanitizePolicy, allowedTags: ['section'] };
+    expect(elementOf({ component: 'Card', as: 'section', text: 'Body' }, policy)).toBe('section');
+    expect(elementOf({ component: 'Card', as: 'article', text: 'Body' }, policy)).toBe('div');
+    expect(elementOf({ component: 'Card', as: 'section', text: 'Body' }, strictSanitizePolicy)).toBe('div');
   });
 });

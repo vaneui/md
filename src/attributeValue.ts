@@ -1,4 +1,4 @@
-import { isComponentTheme } from "./specComponent";
+import { ELEMENT_PROPS, isComponentTheme } from "./specComponent";
 
 /**
  * Attribute values a built-in renderer puts on its element, as React can write them. `<Md>` passes
@@ -71,9 +71,10 @@ export function attributeText(value: unknown): string | undefined {
  * `@vaneui/ui` component, which renders through the theme it is given in place of its own, and a
  * `transform` hook that set `theme: "dark"` made it throw `theme.getComponentConfig is not a
  * function`, so the document rendered nothing. `className` and `class` are kept only as strings,
- * and `tag` only when it names an element (`isElementType`): the `@vaneui/ui` element splits its
- * `className` into classes and renders its `tag`, so a number or a boolean a hook set there threw
- * `className.split is not a function` or "Element type is invalid", and a `tag` that names nothing
+ * and `tag`, with `as`, its new name (`ELEMENT_PROPS`), only when it names an element
+ * (`isElementType`): the `@vaneui/ui` element splits its `className` into classes and renders its
+ * `tag`, or its `as` where it knows that name, so a number or a boolean a hook set there threw
+ * `className.split is not a function` or "Element type is invalid", and one that names nothing
  * (`null`, `undefined`, `""`) replaced the element a renderer chose itself (the `p` of a paragraph).
  * Returns the same object when nothing is dropped, a copy otherwise; the props given are never
  * changed.
@@ -89,9 +90,9 @@ export function writableProps(props: Record<string, unknown>): Record<string, un
 }
 
 /**
- * Whether `value` names an element React can render as a renderer's `tag`: a non-empty string (an
- * element name), a function (a component) or one of React's own objects (`forwardRef`, `memo`),
- * which carry a symbol `$$typeof` no Markdown can write.
+ * Whether `value` names an element React can render as a renderer's `tag` or `as`: a non-empty
+ * string (an element name), a function (a component) or one of React's own objects (`forwardRef`,
+ * `memo`), which carry a symbol `$$typeof` no Markdown can write.
  */
 function isElementType(value: unknown): boolean {
   if (typeof value === "string") return value !== "";
@@ -103,7 +104,7 @@ function isWritable(key: string, value: unknown): boolean {
   if (NOT_ATTRIBUTES.has(key)) return true;
   if (key === "theme") return isComponentTheme(value);
   if (key === "className" || key === "class") return typeof value === "string";
-  if (key === "tag") return isElementType(value);
+  if (ELEMENT_PROPS.has(key)) return isElementType(value);
   switch (typeof value) {
     case "symbol":
       return false;

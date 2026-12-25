@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { act, render } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import Markdoc, { type Config, type ValidateError } from '@markdoc/markdoc';
+import { writableProps } from '../attributeValue';
 import { Md } from '../components/md';
 import { Md as ClientMd } from '../client';
 import { MdStream } from '../stream';
@@ -808,6 +809,9 @@ describe('a component theme a transform hook gives a built-in renderer', () => {
 // `undefined`, an empty string), which made a renderer that writes its own tag before the hook's
 // (`MdParagraph`, `MdStrong`, `MdEm`, `MdS`, `MdText`) lose it. A map or a list was dropped already,
 // as plain data. A string `className` or `class` and a string or component `tag` keep working.
+// `as` is the new name of the `tag` prop: the next minor of `@vaneui/ui` adds it, and it wins over the `tag` a
+// renderer writes. It is checked like `tag`. The installed `@vaneui/ui` writes it as an attribute, so
+// there a dropped one leaves nothing on the element.
 
 /** Values of `className` or `class` that are no class names. */
 const NOT_CLASS_NAMES: ReadonlyArray<[string, unknown]> = [
@@ -826,7 +830,7 @@ const NOT_CLASS_NAMES: ReadonlyArray<[string, unknown]> = [
   ['undefined', undefined],
 ];
 
-/** Values of `tag` that name no element. */
+/** Values of `tag`, and of `as`, that name no element. */
 const NOT_TAGS: ReadonlyArray<[string, unknown]> = [
   ['a number', 1],
   ['zero', 0],
@@ -856,9 +860,10 @@ const NOT_GIVEN: ReadonlyArray<[attribute: string, values: ReadonlyArray<[string
   ['className', NOT_CLASS_NAMES],
   ['class', NOT_CLASS_NAMES],
   ['tag', NOT_TAGS],
+  ['as', NOT_TAGS],
 ];
 
-describe('a className, class or tag a transform hook gives a built-in renderer, that names no class or element', () => {
+describe('a className, class, tag or as a transform hook gives a built-in renderer, that names no class or element', () => {
   failOnConsoleError();
 
   describe.each(NOT_GIVEN)('%s', (attribute, values) => {
@@ -908,6 +913,7 @@ describe('a className, class or tag a transform hook gives a built-in renderer, 
     ['className', 1],
     ['class', true],
     ['tag', 1],
+    ['as', 1],
   ] as const)('MdStream, one character at a time, with %s %p on every renderer: every step renders as <Md> without it', (attribute, value) => {
     const transform = givenHook(ELEMENT_RENDERERS, attribute, value);
     const plain = givenHook(ELEMENT_RENDERERS, attribute);
@@ -957,5 +963,106 @@ describe('controls: a string className or class and a string or component tag a 
       expect(paragraph?.className).toMatch(/\bvane-text\b/);
       unmount();
     }
+  });
+});
+
+// `writableProps` is what `<Md>` passes a built-in renderer's props through. The installed `@vaneui/ui` writes
+// `null` and `undefined` as nothing, so only the props themselves show that an `as` holding one is
+// dropped: with a `@vaneui/ui` that knows `as` it would win over the `tag` the renderer writes.
+
+describe('writableProps: `tag` and `as` pass only when they name an element', () => {
+  const Component = (props: React.HTMLAttributes<HTMLElement>) => <aside {...props} />;
+  const Forwarded = React.forwardRef<HTMLElement, React.HTMLAttributes<HTMLElement>>((props, ref) => <article ref={ref} {...props} />);
+  Forwarded.displayName = 'Forwarded';
+  class ClassComponent extends React.Component<React.PropsWithChildren> {
+    render() {
+      return <aside>{this.props.children}</aside>;
+    }
+  }
+
+  const NOT_ELEMENTS: ReadonlyArray<[string, unknown]> = [
+    ...NOT_TAGS.map(([kind, value]): [string, unknown] => [kind.replace(' (dropped before the change too)', ''), value]),
+    ['Infinity', Infinity],
+    ['a symbol', Symbol('section')],
+    ['a list holding a component', [Component]],
+    ['a map shaped like a Markdoc tag', { $$mdtype: 'Tag', name: 'script', attributes: {}, children: [] }],
+    ['a map shaped like a React object', { $$typeof: 'react.forward_ref', render: 'x' }],
+    ['a Date', new Date(0)],
+  ];
+
+  const ELEMENTS: ReadonlyArray<[string, unknown]> = [
+    ['an element name', 'section'],
+    ['a custom element name', 'my-widget'],
+    ['a function component', Component],
+    ['a class component', ClassComponent],
+    ['a forwardRef component', Forwarded],
+    ['a memo component', React.memo(Component)],
+  ];
+
+  describe.each(['tag', 'as'])('%s', (name) => {
+    test.each(NOT_ELEMENTS)('%s: dropped, and the props given are not changed', (_kind, value) => {
+      const props = { [name]: value, id: 'kept' };
+      const out = writableProps(props);
+      expect(Object.keys(out)).toEqual(['id']);
+      expect(out.id).toBe('kept');
+      expect(Object.keys(props)).toEqual([name, 'id']);
+    });
+
+    test.each(ELEMENTS)('%s: kept (passes before the change)', (_kind, value) => {
+      const out = writableProps({ [name]: value, id: 'kept' });
+      expect(Object.keys(out).sort()).toEqual(['id', name].sort());
+      expect(out[name]).toBe(value);
+    });
+  });
+
+  test('each is checked on its own when a hook gives both', () => {
+    expect(Object.entries(writableProps({ tag: 'section', as: null }))).toEqual([['tag', 'section']]);
+    expect(Object.entries(writableProps({ tag: 'section', as: '' }))).toEqual([['tag', 'section']]);
+    expect(Object.entries(writableProps({ tag: 1, as: 'section' }))).toEqual([['as', 'section']]);
+    expect(Object.entries(writableProps({ tag: 'section', as: 'article' }))).toEqual([['tag', 'section'], ['as', 'article']]);
+  });
+});
+
+// Markdoc passes on only the attributes a node declares, `id` and `class`, so the Markdown itself can
+// give a built-in renderer neither name. With a `@vaneui/ui` that knows `as` that is what keeps
+// `# Heading {% as="script" %}` a heading.
+
+describe('an annotation in the Markdown cannot name the element of a node (passes before the change)', () => {
+  failOnConsoleError();
+
+  const annotated = (note: string) =>
+    [
+      `# Heading${note}`,
+      `Paragraph with **bold**${note} text${note}`,
+      `- Item${note}`,
+      `> Quote${note}`,
+      `| Head${note} | Other |\n|---|---|\n| Cell${note} | d |`,
+      `\`\`\`js ${note}\nfence\n\`\`\``,
+      'The end.',
+    ].join('\n\n');
+
+  test.each(['tag', 'as'].flatMap((name) => PRESETS.map(([preset, props]) => [name, preset, props] as const)))('%s="script", with %s', (name, _preset, props) => {
+    const note = annotation(name, '"script"');
+    for (const renderMd of CLIENT_RENDERERS.map(([, renderMd]) => renderMd)) {
+      expect(clientHtml(renderMd({ ...props, content: annotated(note) }))).toBe(clientHtml(renderMd({ ...props, content: annotated('') })));
+    }
+    expect(serverHtml(<Md {...props} content={annotated(note)} />)).toBe(serverHtml(<Md {...props} content={annotated('')} />));
+  });
+});
+
+// The peer range of `@vaneui/ui` starts at 1.5, which knows `tag` alone: a renderer that named its element with
+// `as` would render the default one there, with an `as` attribute on it.
+
+describe('the built-in renderers name their element with `tag`, which every supported @vaneui/ui knows (passes before the change)', () => {
+  failOnConsoleError();
+
+  test.each(CLIENT_RENDERERS)('%s: every renderer renders its own element, and none is given an `as`', (_name, renderMd) => {
+    const { container } = render(renderMd({ content: `${HOOK_DOCUMENT}\n\n## Two\n\n### Three`, transform: givenHook([], 'as') }));
+    expect([...container.querySelectorAll('[as]')].map((el) => el.outerHTML.slice(0, 80))).toEqual([]);
+    const text = (selector: string) => [...container.querySelectorAll(selector)].map((el) => el.textContent);
+    for (const selector of ['h1', 'h2', 'h3', 'em', 'strong', 's']) expect([selector, text(selector).length > 0]).toEqual([selector, true]);
+    expect(text('p').some((words) => words?.includes('The end.'))).toBe(true);
+    expect(text('span')).toContain('Text tag');
+    expect(text('span').some((words) => words?.startsWith('Error:'))).toBe(true);
   });
 });

@@ -483,7 +483,7 @@ A `vaneui` fence resolves component names through the registry allowlist, and th
 
 With or without a policy, a fence cannot run script or inject markup:
 
-- `tag` is honoured only for inert elements: text, heading, list, sectioning, table and phrasing elements such as `section`, `h2`, `li` or `span`. Any other value is dropped, so `script`, `style`, `iframe`, `object`, `embed`, `link`, `meta`, `base`, `form`, form controls, `template`, `svg` and `math` never render through it.
+- `tag`, and `as`, its new name in `@vaneui/ui`, are honoured only for inert elements: text, heading, list, sectioning, table and phrasing elements such as `section`, `h2`, `li` or `span`. Any other value is dropped, so `script`, `style`, `iframe`, `object`, `embed`, `link`, `meta`, `base`, `form`, form controls, `template`, `svg` and `math` never render through either. When a fence sets both, each is checked on its own. A `@vaneui/ui` version that does not know `as` writes it as an attribute, so use `tag` there.
 - `dangerouslySetInnerHTML`, `ref`, `srcDoc`, `httpEquiv` and every prop whose name starts with `on` are dropped, in any spelling (`srcdoc`, `ONCLICK`, `http-equiv`).
 - `javascript:`, `vbscript:` and non-image `data:` URLs are dropped from every URL-bearing prop (`href`, `src`, `srcSet`, `poster`, `action`, `formAction`, `xlinkHref`, `ping`, `cite`, `background`, `data` and the like). The scheme is read the way a browser reads it, ignoring control characters and whitespace, so `java<Tab>script:` is caught too.
 - `style` passes only as a map and `className` only as text (a list is joined with spaces), so a fence such as `style: "color: red"` cannot stop the render.
@@ -512,7 +512,7 @@ It turns on a prop allow-list. Only these props pass, with string, number or boo
 - `colSpan`, `rowSpan`, `scope`, `width`, `height`, `target` (`_blank`, `_self`, `_parent` or `_top` only), `rel`, `start`, `reversed`, `lang`, `dir`
 - `external`, `active`, `polite` and `loading`, the functional booleans of the default registry components
 
-`tag`, `style`, `className`, `id` and every other prop are dropped, including the props of your own registry components. URL props accept only `http:`, `https:`, `mailto:`, `tel:` and relative URLs.
+`tag`, `as`, `style`, `className`, `id` and every other prop are dropped, including the props of your own registry components. URL props accept only `http:`, `https:`, `mailto:`, `tel:` and relative URLs.
 
 ### `SanitizePolicy`
 
@@ -523,7 +523,9 @@ It turns on a prop allow-list. Only these props pass, with string, number or boo
 | `allowComponents` | Component names that may render. Others render nothing. |
 | `knownPropsOnly` | Turns on the prop allow-list described above. |
 | `allowedProps` | Extra prop names that pass the allow-list, with any value: `className`, or the props of your own components. |
-| `allowedTags` | Lowercase element names `tag` may take. Replaces the built-in list, and re-enables `tag` under the allow-list. |
+| `allowedTags` | Lowercase element names `tag` and `as` may take. Replaces the built-in list, and re-enables both under the allow-list. |
+
+`tag` and `as` are two names of one prop, so listing either in `blockedProps` or `allowedProps` covers both.
 
 To widen the untrusted level on purpose, spread `strictSanitizePolicy`:
 
@@ -548,7 +550,7 @@ No policy switches the floor off: `allowedProps: ["onClick"]` or `allowedTags: [
 
 ## Post-transform hook
 
-The `transform` prop runs on Markdoc's renderable tree after transform and before render, so it can rewrite nodes. Built-in helpers: `headingAnchors(options?)` and `rewriteLinks(fn)`. An attribute a hook sets on a built-in renderer is written when it is a string or a finite number (and the boolean props of `@vaneui/ui`): a map other than `style`, a list, NaN or Infinity is dropped, so give a list attribute as one string (`srcSet: "/a.png 1x, /b.png 2x"`, `"data-x": "a b"`). A `theme` is dropped too, unless it is a `@vaneui/ui` component theme, and so are a `className` or `class` that is not a string and a `tag` that names no element. Build the tags a hook adds with `new Markdoc.Tag(name, attributes, children)`: a plain object with `$$mdtype: "Tag"` is data, and renders as nothing. So is every tag of a copy of the tree made through JSON (`JSON.parse(JSON.stringify(tree))`) or with `structuredClone`, which keep no classes: a hook that returns such a copy renders nothing. Copy a tree with a function that keeps each object's prototype, or rebuild its tags with `new Markdoc.Tag`. A hook result that is no tag, list, text or number (a map, a class instance) renders as nothing too.
+The `transform` prop runs on Markdoc's renderable tree after transform and before render, so it can rewrite nodes. Built-in helpers: `headingAnchors(options?)` and `rewriteLinks(fn)`. An attribute a hook sets on a built-in renderer is written when it is a string or a finite number (and the boolean props of `@vaneui/ui`): a map other than `style`, a list, NaN or Infinity is dropped, so give a list attribute as one string (`srcSet: "/a.png 1x, /b.png 2x"`, `"data-x": "a b"`). A `theme` is dropped too, unless it is a `@vaneui/ui` component theme, and so are a `className` or `class` that is not a string and a `tag` or `as` that names no element. Build the tags a hook adds with `new Markdoc.Tag(name, attributes, children)`: a plain object with `$$mdtype: "Tag"` is data, and renders as nothing. So is every tag of a copy of the tree made through JSON (`JSON.parse(JSON.stringify(tree))`) or with `structuredClone`, which keep no classes: a hook that returns such a copy renders nothing. Copy a tree with a function that keeps each object's prototype, or rebuild its tags with `new Markdoc.Tag`. A hook result that is no tag, list, text or number (a map, a class instance) renders as nothing too.
 
 ```tsx
 import { Md, headingAnchors } from "@vaneui/md";

@@ -10,6 +10,7 @@ import { chartsRegistry } from '../charts';
 import { parseYamlFrontmatter } from '../yaml';
 import { untrustedPreset } from '../preset';
 import type { MdProps } from '../types';
+import { asRegistry } from './asRegistry';
 
 // A model writes a `vaneui` fence a few characters at a time. Until its closing line arrives the
 // YAML is cut off anywhere: an open quote, a key without its value, a chart without its data,
@@ -75,6 +76,13 @@ const documents: Array<[string, string, Partial<MdProps>?]> = [
   ['two fences', `${fence('Text: "first"')}\n\nBetween.\n\n${fence('Badge: "second"')}`],
   ['after frontmatter', `---\ntitle: Answer\n---\n\n# {% $markdoc.frontmatter.title %}\n\n${fence('Card:\n  - Text: "Body text."')}\n\nAfter.`],
   ['with CRLF line endings', `Intro.\r\n\r\n${fence('Card:\n  - Text: "Body text."\n  - Text: More.').replace(/\n/g, '\r\n')}\r\n\r\nAfter.`],
+  [
+    // `as`, the new name of `tag`: `art` on the way to `article` is no element, and `Text as:` sets the
+    // flag `as`, which names none either.
+    'elements named with as, on components that render them',
+    `Intro.\n\n${fence('Card:\n  as: article\n  children:\n    - Title:\n        as: h2\n        text: Welcome\n    - Text as: Everything you need.')}\n\nOutro.`,
+    { components: asRegistry },
+  ],
   ['under the untrusted preset', `${fence('Card:\n  - Text: "plain"\n  - Link:\n      href: https://example.com\n      text: "a link"')}`, { presets: [untrustedPreset] }],
 ];
 

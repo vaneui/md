@@ -11,7 +11,10 @@
 export interface SanitizePolicy {
   /** Allowed URL schemes, lowercase with the colon (e.g. `"https:"`); others are dropped, relative URLs always pass. */
   allowedProtocols?: string[];
-  /** Extra prop names to strip beyond the floor. Wins over `allowedProps`. */
+  /**
+   * Extra prop names to strip beyond the floor. Wins over `allowedProps`.
+   * `tag` and `as` are two names of one prop: listing either strips both.
+   */
   blockedProps?: string[];
   /** If set, only these component names may render; others become nothing. */
   allowComponents?: string[];
@@ -23,24 +26,26 @@ export interface SanitizePolicy {
    * `start`, `reversed`, `lang`, `dir`) and the functional booleans of the
    * default registry components (`external`, `active`, `polite`, `loading`).
    * Their values must be strings, numbers or booleans, and `target` must be
-   * `_blank`, `_self`, `_parent` or `_top`. `tag`, `style`, `className`, `id`
-   * and every unknown prop are dropped. A spec's `id` still keys its element.
+   * `_blank`, `_self`, `_parent` or `_top`. `tag`, `as`, `style`, `className`,
+   * `id` and every unknown prop are dropped. A spec's `id` still keys its element.
    */
   knownPropsOnly?: boolean;
   /**
    * Extra prop names that pass in allow-list mode (`knownPropsOnly`), with any
    * value: for example `["className"]`, or the props of your own registry
-   * components. Listing `"tag"` re-enables the `tag` prop with the built-in
-   * safe element list. The floor still applies to every name listed here.
+   * components. Listing `"tag"` or `"as"` re-enables both names of that prop
+   * with the built-in safe element list. The floor still applies to every name
+   * listed here.
    */
   allowedProps?: string[];
   /**
-   * Element names (lower case) the `tag` prop may take. Replaces the built-in
-   * safe list, so it can narrow it or add to it (a `form`, a custom element),
-   * and re-enables `tag` in allow-list mode. Elements that run script, embed
-   * documents or change how the page loads (`script`, `style`, `iframe`,
-   * `object`, `embed`, `link`, `meta`, `base`, `template`, `svg`, `math` and
-   * the like) are never honoured, even when listed.
+   * Element names (lower case) the `tag` prop, and `as`, its new name, may
+   * take. Replaces the built-in safe list, so it can narrow it or add to it (a
+   * `form`, a custom element), and re-enables both names in allow-list mode.
+   * Elements that run script, embed documents or change how the page loads
+   * (`script`, `style`, `iframe`, `object`, `embed`, `link`, `meta`, `base`,
+   * `template`, `svg`, `math` and the like) are never honoured, even when
+   * listed.
    */
   allowedTags?: string[];
 }

@@ -6,6 +6,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 1.3.0 and earlier were written afterwards from the commit history, and each date is the date of
 the release commit.
 
+## Unreleased
+
+### Security
+
+- `as` in a `vaneui` fence is now checked like `tag`. A coming version of `@vaneui/ui` adds `as` as
+  the new name of the `tag` prop. Unless the prop allow-list was on (`untrustedPreset`,
+  `strictSanitizePolicy`), a fence passed `as` on unchecked, so with that version `as: script` would
+  render a `<script>`, and `as: iframe` or `as: style` those elements. Install this release before
+  that version of `@vaneui/ui`, or together with it.
+- `as` in a fence now takes the same elements as `tag`. Any other value is dropped, also on your own
+  registry components. To let a fence name other elements, set a policy's `allowedTags`. When a fence
+  sets both `tag` and `as`, each is checked on its own.
+- `tag` and `as` count as one prop in a `SanitizePolicy`: `allowedTags` applies to both, and either
+  name in `allowedProps` or `blockedProps` covers both. `untrustedPreset` and `strictSanitizePolicy`
+  drop `as`, as before.
+- An `as` that a `transform` hook sets on a built-in renderer is kept only when it names an element
+  (an element name or a component), like its `tag`. Any other value is dropped.
+
 ## 1.7.1
 
 `2026-12-21`

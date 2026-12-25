@@ -1,7 +1,9 @@
 import React from "react";
 import { ComponentKeys } from "@vaneui/ui";
 import type { SanitizePolicy } from "./sanitize";
-import { isComponentTheme, libraryComponent, MAX_SPEC_DEPTH, propertyOf, registeredComponent, type LibraryComponent } from "./specComponent";
+import {
+  ELEMENT_PROPS, isComponentTheme, libraryComponent, MAX_SPEC_DEPTH, propertyOf, registeredComponent, type LibraryComponent,
+} from "./specComponent";
 import { styleMap } from "./styleMap";
 import { attributeValue } from "./attributeValue";
 
@@ -28,17 +30,17 @@ const SHORTHAND_HEAD = /^[A-Z]/;
 // decide what reaches the component:
 //
 // 1. The always-on floor. Nothing a fence can express may run script or inject
-//    markup: `tag` is honoured only for an allow-list of inert elements;
-//    `dangerouslySetInnerHTML`, `ref`, `srcDoc`, `httpEquiv` and every `on*`
-//    prop are dropped in any spelling; URL-bearing props must not carry a
-//    script-executing protocol, read the way a browser reads the URL; `rel`
-//    loses the `opener` keyword, which would hand a page opened in a new tab
-//    this window; a value that cannot be turned into text (a map whose
-//    `toString` is not a function, or a list holding one) is dropped, since
-//    React throws on it, and so is a class instance YAML gives for an explicit
-//    tag (a date, a set, a map, binary data) or a list holding one, which
-//    React writes as junk text. Every other prop passes, plain maps and lists
-//    included, because an app's own registry components take props this
+//    markup: `tag` and `as`, its new name, are honoured only for an allow-list
+//    of inert elements; `dangerouslySetInnerHTML`, `ref`, `srcDoc`,
+//    `httpEquiv` and every `on*` prop are dropped in any spelling; URL-bearing
+//    props must not carry a script-executing protocol, read the way a browser
+//    reads the URL; `rel` loses the `opener` keyword, which would hand a page
+//    opened in a new tab this window; a value that cannot be turned into text
+//    (a map whose `toString` is not a function, or a list holding one) is
+//    dropped, since React throws on it, and so is a class instance YAML gives
+//    for an explicit tag (a date, a set, a map, binary data) or a list holding
+//    one, which React writes as junk text. Every other prop passes, plain maps
+//    and lists included, because an app's own registry components take props this
 //    package cannot know. On the `@vaneui/ui` components of `defaultRegistry`
 //    (`libraryComponent`), `renderSpec` also drops a `theme` (the component
 //    would render through it in place of its own theme) and a content prop
@@ -48,9 +50,10 @@ const SHORTHAND_HEAD = /^[A-Z]/;
 //    `strictSanitizePolicy`) for untrusted content: only known props pass.
 
 /**
- * Element names the `tag` prop may take: text, heading, list, sectioning,
- * table and phrasing elements, none of which runs script, loads a resource by
- * itself or submits data. A policy's `allowedTags` replaces this list.
+ * Element names the `tag` prop, and `as`, its new name (`ELEMENT_PROPS`), may
+ * take: text, heading, list, sectioning, table and phrasing elements, none of
+ * which runs script, loads a resource by itself or submits data. A policy's
+ * `allowedTags` replaces this list.
  */
 const SAFE_TAGS: ReadonlySet<string> = new Set([
   // Sectioning and grouping
@@ -71,8 +74,8 @@ const SAFE_TAGS: ReadonlySet<string> = new Set([
 
 /**
  * Elements that run script, embed another document, add styles or change how
- * the page loads and resolves URLs. Never honoured as a `tag`, whatever a
- * policy's `allowedTags` lists.
+ * the page loads and resolves URLs. Never honoured as a `tag` or `as`,
+ * whatever a policy's `allowedTags` lists.
  */
 const NEVER_TAGS: ReadonlySet<string> = new Set([
   "script", "style", "iframe", "frame", "frameset", "object", "embed", "applet", "link", "meta", "base", "template",
@@ -140,13 +143,19 @@ function isNeverProp(key: string): boolean {
   return NEVER_PROPS.has(name) || (name.length > 2 && name.startsWith("on"));
 }
 
-/** The element name a `tag` value may render as (lower case), or `undefined` when it must be dropped. */
+/** The element name a `tag` or `as` value may render as (lower case), or `undefined` when it must be dropped. */
 function safeTag(value: unknown, policy?: SanitizePolicy): string | undefined {
   if (typeof value !== "string") return undefined;
   const name = value.toLowerCase();
   if (NEVER_TAGS.has(name)) return undefined;
   const allowed = policy?.allowedTags ? policy.allowedTags.includes(name) : SAFE_TAGS.has(name);
   return allowed ? name : undefined;
+}
+
+/** Whether a policy's list of prop names covers `key`. `tag` and `as` are one prop: either name covers both. */
+function isListed(names: readonly string[] | undefined, key: string): boolean {
+  if (!names) return false;
+  return ELEMENT_PROPS.has(key) ? names.some((name) => ELEMENT_PROPS.has(name)) : names.includes(key);
 }
 
 let knownProps: ReadonlySet<string> | undefined;
@@ -163,7 +172,7 @@ function knownPropNames(): ReadonlySet<string> {
   return knownProps;
 }
 
-/** Allow-list mode: whether a prop other than `tag` passes. */
+/** Allow-list mode: whether a prop other than `tag` and `as` passes. */
 function isKnownProp(key: string, value: unknown, policy: SanitizePolicy): boolean {
   if (policy.allowedProps?.includes(key)) return true;
   if (key === "children" || key === "text") return true;
@@ -372,14 +381,16 @@ function relValue(value: unknown): unknown {
 /**
  * The props of a `vaneui`-fence component that may reach it. Applies the
  * always-on floor, then the optional `policy` (see `SanitizePolicy`). Returns
- * a new object; `tag` comes back as a lower-case element name. A value that
- * cannot be turned into text (a map whose `toString` is not a function, or a
- * list holding one) is dropped, and so is a class instance (a date, a set, a
- * map, binary data, as YAML's explicit tags give them) or a list holding one,
- * which React would write as junk text; plain maps and lists pass. `style` passes
- * only as a plain object and `className` only as text (a list is joined), since
- * React throws on any other `style` and the components split `className`. A
- * `style` comes back as a new map without the declarations React cannot set or
+ * a new object. `tag` and `as`, its new name in `@vaneui/ui`, are two names of
+ * one prop: each is checked on its own against the same list of elements and
+ * comes back under the name it was given, as a lower-case element name, or is
+ * dropped. A value that cannot be turned into text (a map whose `toString` is
+ * not a function, or a list holding one) is dropped, and so is a class instance
+ * (a date, a set, a map, binary data, as YAML's explicit tags give them) or a
+ * list holding one, which React would write as junk text; plain maps and lists
+ * pass. `style` passes only as a plain object and `className` only as text (a
+ * list is joined), since React throws on any other `style` and the components
+ * split `className`. A `style` comes back as a new map without the declarations React cannot set or
  * write (`styleMap`): an own `hasOwnProperty` key, a name made of digits, and a
  * value that is not a string, a finite number, a boolean, `null` or `undefined`.
  */
@@ -391,11 +402,11 @@ export function sanitizeSpecProps(
   const allowListMode = policy?.knownPropsOnly === true;
   for (const [key, value] of Object.entries(props)) {
     if (isNeverProp(key)) continue;
-    if (policy?.blockedProps?.includes(key)) continue;
-    if (key === "tag") {
-      if (allowListMode && !policy.allowedTags && !policy.allowedProps?.includes("tag")) continue;
-      const tag = safeTag(value, policy);
-      if (tag !== undefined) safe.tag = tag;
+    if (isListed(policy?.blockedProps, key)) continue;
+    if (ELEMENT_PROPS.has(key)) {
+      if (allowListMode && !policy.allowedTags && !isListed(policy.allowedProps, key)) continue;
+      const element = safeTag(value, policy);
+      if (element !== undefined) safe[key] = element;
       continue;
     }
     if (allowListMode && !isKnownProp(key, value, policy)) continue;
