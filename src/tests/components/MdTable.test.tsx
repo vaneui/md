@@ -26,10 +26,7 @@ describe('MdTable Component', () => {
     expect(wrapper).toHaveClass('overflow-x-auto', 'my-4');
   });
 
-  // A table wider than a phone screen scrolls inside the wrapper; without a tab stop a keyboard
-  // user could not reach the box to scroll it, and only a pointer showed the cut-off columns.
-  // A group, not a region: a region is a landmark, and two tables on a page were two landmarks
-  // with the same name.
+  // A keyboard user needs the tab stop to scroll. Two regions would be two landmarks of the same name.
   test('the scroll wrapper is a named group the keyboard can focus', () => {
     render(<Md content={content} />);
 

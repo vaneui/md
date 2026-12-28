@@ -16,9 +16,7 @@ import { guardInlineNesting, tokenize, VALUE_DEPTH_MESSAGE, type Token } from '.
 import { runWithTimeout } from './runWithTimeout';
 import { sameDom } from './variableSites';
 
-// More than 100 unclosed inline tags in one paragraph used to loop forever in
-// the Markdown tokenizer. Every call that could loop runs under a watchdog, so
-// a regression fails these tests instead of hanging the run.
+// A loop here would hang the run, so every call runs under a watchdog.
 
 const COUNTS = [100, 101, 500, 5000];
 const tags = (count: number) => '{% a %}'.repeat(count);
@@ -112,8 +110,7 @@ describe('many unclosed inline tags in one paragraph', () => {
 });
 
 describe('many unclosed block tags', () => {
-  // Each block tag left open raises the block nesting level, and at the limit (100) the Markdown
-  // tokenizer skipped every line left, so the rest of the document disappeared without an error.
+  // At 100 open tags the Markdown tokenizer skipped the rest of the document without an error.
   const source = (count: number) => `Intro.\n\n${'{% a %}\n\n'.repeat(count)}Tail paragraph.\n\n## Heading after\n\nLast *one*.`;
 
   test.each([99, 100, 101, 500])('the Markdown after %i unclosed block tags still renders', (count) => {
@@ -154,8 +151,7 @@ describe('many unclosed block tags', () => {
 });
 
 describe('deeply nested emphasis', () => {
-  // The tokenizer caps tags and links but not emphasis: `**` repeated 2,000 times around a word
-  // nested 2,000 elements, and parsing or transforming them overflowed the call stack.
+  // The tokenizer does not cap emphasis, so 2,000 levels overflowed the stack.
   const nested = (markup: string, count: number) => `${markup.repeat(count)}x${markup.repeat(count)}`;
 
   test.each([
@@ -268,15 +264,7 @@ describe('the tokenizer guard on a Markdoc release that still has the endless lo
   });
 });
 
-// Values nested deep in tag syntax. Markdoc's tag parser and its `resolve` walk a list, a map or a
-// function call by recursion, so plain Markdown nesting one thousands of levels deep overflowed the
-// stack: the tag parser at about 5,000 levels (in `parseMarkdown`, before any transform), `resolve`
-// during `Markdoc.transform` from about 1,500 (a list as an annotation or a partial's `variables`, a
-// map as a function argument or an annotation, nested function calls), and the whole document threw
-// "Maximum call stack size exceeded", with `untrustedPreset` too. A tag nested too deep renders a tag
-// syntax error in its place, as unreadable tag syntax does (`MdErrorInline` where the tag is inline,
-// `MdError` on its own line), whose text says it is nested too deep, and the rest of the document
-// renders. Nesting of 50 levels works as before. Where the limit sits between them is not pinned.
+// Markdoc reads values by recursion, so a few thousand levels overflowed the stack.
 
 describe('values nested deep in tag syntax', () => {
   let errorSpy: jest.SpyInstance;
@@ -465,16 +453,7 @@ describe('values nested deep in tag syntax', () => {
   });
 });
 
-// Values nested deep in tag syntax inside a code block. Markdoc reads tags in a fence's info (an
-// annotation such as ```` ```js {% id=... %} ````) and in its content (variables and functions a code
-// block fills in) with the same tag parser, by recursion, so in 1.7.0 a tag in fence content nested
-// 20,000 deep, `{% default([[...3,000 deep...]], 1) %}` in fence content, or a fence info annotation
-// 3,000 or 20,000 deep threw "Maximum call stack size exceeded", and the whole document rendered
-// nothing (the parse itself threw at 20,000 levels, so `parseMarkdown` and `splitBlocks` did too).
-// As the CHANGELOG and the README say: the document renders, the code block shows its content as it
-// is written, an annotation nested that deep is left out (the code block keeps its language), and
-// `Markdoc.validate` reports a `fence-tag-error` on the fence for the info and a parse error for the
-// tag in the content, as it does for other tag syntax the parser cannot read there.
+// Markdoc reads tags in a fence too: its annotation and its content.
 
 describe('values nested deep in tag syntax inside a code block', () => {
   let errorSpy: jest.SpyInstance;
@@ -535,7 +514,6 @@ describe('values nested deep in tag syntax inside a code block', () => {
     };
   };
 
-  /** What every render of a case shows: the code as written, in a `js` block, no error card, no id, the paragraphs around it. */
   const expectCodeAsWritten = (root: Element, { code }: FenceCase) => {
     expect(codeBlockOf(root)).toEqual({ text: code, className: 'language-js', label: 'Code, js' });
     expect([...root.querySelectorAll('p')].map((p) => p.textContent)).toEqual(['Before.', 'After.']);
@@ -625,8 +603,7 @@ describe('values nested deep in tag syntax inside a code block', () => {
     });
   });
 
-  // The same fences one level down: Markdoc's core rule reads every fence of the document, in a list
-  // item and a quote too, and a Markdown-string partial is parsed the same way.
+  // A list item, a quote and a partial reach the fence through the same rule.
   const nested = (prefix: string, rest: string, fence: string) =>
     fence
       .split('\n')
@@ -678,15 +655,8 @@ describe('values nested deep in tag syntax inside a code block', () => {
   });
 });
 
-// Tag openers whose tag ends far down. A line that opens a tag (`{% $a0`) and has no `%}` of its own
-// makes Markdoc look for the end of the tag further down the source: the first `%}` after it, here
-// on the last line. Every later line's `{%` is inside that tag, so the guard for values nested deep
-// in tag syntax counts its `{` as a level: past 100 of them the tag counts as nested too deep. Where
-// the tag opens a variable (`$`), Markdoc's block rule declines the line (a variable is never a block
-// tag) after the same search, and the line is read as a paragraph. The sources below are the ones
-// the timing tests further down use, at any count.
+// Each opener's tag ends on the last line, so it holds every opener between them.
 
-/** Lines in `prefix` (none, a list item, a quote) that each open a variable, and a last line with the `%}` they all end at. */
 const variableLinesOf = (prefix: string, close: string) => (count: number) =>
   `${Array.from({ length: count }, (_, index) => `${prefix}{% $a${index}`).join('\n')}\n${close}`;
 /** `{% $aN` on each line, then `%}` on a line of its own. */
@@ -704,12 +674,7 @@ describe('tag openers whose tag ends far down tokenize as Markdoc reads them, wi
 
   type Place = 'block' | 'inline';
 
-  /**
-   * The package's tokens next to a plain `Markdoc.Tokenizer`'s for `source`. Each error token the
-   * depth guard wrote (`VALUE_DEPTH_MESSAGE`) is swapped for the token Markdoc wrote at the same
-   * place (its own parse error, or the tag), and where it was is listed: everything else must be
-   * the same token for token.
-   */
+  /** Everything but the depth guard's own errors must match Markdoc token for token. */
   const againstMarkdoc = (source: string) => {
     const depthErrors: Place[] = [];
     const swap = (ours: Token[], theirs: Token[] | undefined, place: Place): unknown[] =>
@@ -732,10 +697,7 @@ describe('tag openers whose tag ends far down tokenize as Markdoc reads them, wi
     return { difference, depthErrors };
   };
 
-  // Lines in which a tag opens a variable and ends at the `%}` on the last line. Up to 101 lines, the
-  // tag that opens on the first line holds at most 100 later openers: no depth error. From 102 lines
-  // on it holds more, and where the lines make one paragraph (plain lines, a quote) its inline tag
-  // reports the depth error. In list items each item's paragraph holds its own line alone.
+  // From 102 lines on, the first tag holds more than 100 openers, which is the depth limit.
   const FAR_SOURCES: Array<[name: string, source: (count: number) => string, inlineDepthError: boolean]> = [
     ['lines that each open a variable, then %}', variableLines, true],
     ['list items that each open a variable, then %}', variableItems, false],
@@ -778,32 +740,7 @@ describe('tag openers whose tag ends far down tokenize as Markdoc reads them, wi
   });
 });
 
-// Unclosed tag openers. Markdoc looks for the end of a tag that opens with `{%`, and an opener
-// that never closes makes it scan to the end of the source, once per opener: a cost that grows with
-// the square of the source, which Markdoc's own parse has. 1.7.0 added nothing to it. The guard for
-// values nested deep in tag syntax, added after 1.7.0, scanned each unclosed opener to the end of the
-// source as well, before Markdoc did, so the same source took twice to three times as long: 20,000
-// lines of `{% aN` rendered in 22.0s where 1.7.0 took 10.6s, `splitBlocks` on them took 20.7s against
-// 9.1s, `{% x ` 20,000 times in one paragraph 13.4s against 6.1s, and a code block holding 20,000
-// lines of `{% aN` 23.0s against 10.2s.
-//
-// Openers whose tag ends far down cost the same search. On lines that each open a variable
-// (`{% $aN`) with a `%}` on the last line, Markdoc's block rule searches for the end of each line's
-// tag and declines the line (a variable is no block tag). Where that tag counted as nested too deep
-// (more than 100 later openers inside it), the guard asked Markdoc's rule once whether it read the
-// line as a block tag and, when the rule said no, asked it again, which repeated the whole search: in plain
-// Node `splitBlocks` on 5,000 such lines took 4.72s where 1.7.0 took 2.00s (`Markdoc.parse` 2.02s),
-// 10,000 lines 15.64s against 6.59s, the same in list items and in quotes, and in Jest
-// `parseMarkdown` took 2.5 to 2.6 times as long as `Markdoc.parse`. On lines of `{%{%` with a `"%}`
-// at the end (a string that holds the `%}`, so no opener ends), the guard's own search for the end
-// took 1.31 times as long as 1.7.0 in plain Node and 4.1 times as long in Jest, whose code runs in a
-// `vm` context, where a `Math.max` call per bracket in that search is slow.
-//
-// These tests hold the package to the cost of Markdoc's own scan: on the same source, `parseMarkdown`
-// and `splitBlocks` take at most 1.5 times as long as `Markdoc.parse` (the median of three runs, each
-// under the watchdog). Timing tests: they compare two times taken on the same machine one after the
-// other, but can still fail under heavy load; run them alone before treating a failure as a
-// regression.
+// Can fail under heavy load: run it alone before calling it a regression.
 
 describe('timing: tag openers that never close, or close far down, cost no more than Markdoc.parse spends on them (timing test, run alone before treating a failure as a regression)', () => {
   const COUNT = 5000;

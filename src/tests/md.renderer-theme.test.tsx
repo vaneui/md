@@ -180,9 +180,7 @@ describe('inline code wrapping', () => {
     expect(code).not.toHaveClass('whitespace-nowrap');
   });
 
-  // `break-words` (overflow-wrap: break-word) on the code does not lower the paragraph's min-content:
-  // the paragraph, as wide as its content, grew to the whole token and widened the page on a phone.
-  // The code takes the paragraph's `overflow-wrap: anywhere` instead.
+  // `break-word` would let a long token widen the paragraph and the page.
   test('leaves overflow-wrap to the paragraph, so a long token cannot widen it', () => {
     const { container } = render(
       <Md content={'Set `document.documentElement.dataset.theme` before the first paint.'} />
@@ -404,11 +402,7 @@ describe('per-renderer override coverage — every plumbed renderer reads its sl
     expect(col).toHaveClass('items-center');
   });
 
-  // A slot holds boolean props, `className` and `tag` (`SlotPropsOf`), never a `style`: the type has
-  // none, and a renderer sets `style` after spreading its slot, so a `style` that reaches a slot
-  // anyway (a theme built in JavaScript or read from JSON) does not reach the element. The slot's
-  // boolean props and `className` still apply. A style belongs on the node (a `transform` hook, an
-  // app's own node attribute), not in the theme.
+  // The slot type has no `style`, but a theme built in JavaScript can still hold one.
   test('a style in a slot does not reach the element; the slot\'s boolean props and className still apply', () => {
     const content = [
       '# Heading', '', 'Text with `code` and a [link](/x).', '', '> Quote', '',
@@ -416,8 +410,7 @@ describe('per-renderer override coverage — every plumbed renderer reads its sl
       '```js', 'fence', '```',
     ].join('\n');
     const SLOTS = ['mdDocument', 'mdHeading', 'mdParagraph', 'mdCode', 'mdLink', 'mdBlockquote', 'mdTable', 'mdTh', 'mdFence'] as const;
-    // Built by a function, so the slot is no object literal and its `style` gets past the slot type,
-    // as it does in a theme written in JavaScript.
+    // A function, so the object gets past the slot type, as in a theme written in JavaScript.
     const slotOf = (slot: string, style?: React.CSSProperties) => ({
       success: true,
       className: `slot-${slot}`,
@@ -912,20 +905,7 @@ describe('Md instances — rendererTheme isolation', () => {
   });
 });
 
-// A built-in renderer element that a tag's `transform` or a `transform` hook puts in an attribute
-// value (`React.createElement(MdCode, {content: "x"})` in an app tag's attribute), which an app's own
-// component then shows. Only elements Markdoc creates for a built-in renderer get `mdContext`; one
-// rendered anywhere else renders with `defaultRendererTheme`, no highlight and no fence parser. In
-// 1.7.0 Markdoc's renderer copied such an element, so it rendered as the renderer does on its own:
-// with `rendererTheme: {mdCode: {primary: true}}` the document's own inline code was primary and the
-// code in the attribute `data-appearance="secondary"`. The renderer that makes such elements again
-// (for elements built while `<Md>` renders, and with several children) made them through the
-// document's own `createElement`, which gave them the document's `mdContext`, so that code turned
-// primary. The decision is to keep 1.7.0's behaviour: the element renders exactly as it does on its
-// own, outside `<Md>`, through `<Md>`, the client `Md` (prop and provider) and `MdStream`, client and
-// server markup, with one child and with several (a built-in renderer among them), with no React
-// warning (no key warning for several children). The document's own nodes take the theme, which
-// shows the theme was in effect.
+// The app made this element, so it keeps the package defaults and takes nothing from the document.
 
 describe('a built-in renderer element in an attribute value renders as on its own, without the document\'s mdContext', () => {
   failOnConsoleError();
@@ -967,7 +947,6 @@ describe('a built-in renderer element in an attribute value renders as on its ow
   /** The document: its own inline code, quote and code block, then the app tag, then a last paragraph. */
   const content = 'Inline `own` code.\n\n> Own quote.\n\n```js\nown();\n```\n\n{% show /%}\n\nThe end.';
 
-  /** The two ways the element gets into the attribute, each with the element built before `<Md>` renders and while it renders. */
   const WAYS: Array<[name: string, props: (build: () => React.ReactNode) => Partial<MdProps>]> = [
     ["a tag's transform, the element built before <Md> renders", (build) => {
       const element = build();
@@ -993,7 +972,6 @@ describe('a built-in renderer element in an attribute value renders as on its ow
     }],
   ];
 
-  /** The documents: `<Md>`, the client `Md` and `MdStream`, the theme given as the prop, and under a provider for the client ones. */
   const RENDERS: Array<[name: string, renderDoc: (props: MdProps) => React.ReactElement]> = [
     ['<Md> with the rendererTheme prop', (props) => <Md {...props} rendererTheme={theme} />],
     ['the client Md with the rendererTheme prop', (props) => <ClientMd {...props} rendererTheme={theme} />],

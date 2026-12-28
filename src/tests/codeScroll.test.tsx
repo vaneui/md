@@ -1,8 +1,7 @@
 import React from 'react';
 import { render } from '@testing-library/react';
 
-// shiki v4 is ESM-only: mock the sync core like shiki.test.tsx does. The mock renders the
-// `tabindex="0"` Shiki puts on its <pre> unless the call passes `tabindex: false`, as Shiki does.
+// shiki is ESM-only, so its sync core is mocked. Like Shiki, the mock sets a tabindex unless told not to.
 jest.mock('shiki/engine/javascript', () => ({
   createJavaScriptRegexEngine: () => ({}),
 }));
@@ -54,8 +53,7 @@ describe('code block scrolling', () => {
     for (const element of scroller.querySelectorAll<HTMLElement>('*')) {
       expect(element.style.overflowX || element.style.overflow).toBe('');
     }
-    // The code is laid out at least as wide as the box and as wide as its longest line, so a
-    // highlighter's background follows the line when it scrolls.
+    // So the highlighter's background follows a line that scrolls.
     expect(scroller.style.display).toBe('grid');
     expect(scroller.style.gridTemplateColumns).toBe('minmax(max-content, 1fr)');
   });

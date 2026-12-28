@@ -1,27 +1,4 @@
-// The gate before a stable release (npm-publish-stable.yml): a version goes to prod only after the
-// read-only reviewer (.claude/agents/reviewer.md) passed everything it ships.
-//
-//   npm run check:review -- 1.7.0
-//
-// Fails unless `.claude/reviews/<version>.md` exists and
-// - says `Verdict: pass`;
-// - names in `Range:` a range from the previous release to the reviewed commit (`v1.6.1..HEAD`), so the review
-//   covered the whole release and not one branch of it. The previous release is the highest stable
-//   version below this one on npm, and its tag, which must point at the commit npm says that
-//   version was published from (its `gitHead`), so a stray or moved tag cannot move the start;
-// - names in `Commit:` a commit of this branch after which nothing but release files changed: the
-//   CHANGELOG, the README, the review records, and the `version` field of package.json and
-//   package-lock.json (any other change there, such as a dependency, a script or `exports`, changes
-//   what ships and needs a new review).
-//
-// The roles' hook (.claude/hooks/role-guard.mjs) keeps the test writer and the implementer out of
-// `.claude/reviews/`; the main session saves the reviewer's verdict there word for word.
-//
-// npm-publish-stable.yml runs this file in a job of its own, before anything of the release commit
-// runs (no install, test or build), with Node alone. That job first checks that the record names one
-// commit of this branch and that this file is the same there and here, so a release commit cannot
-// weaken the check it is checked by. A release commit that rewrites the workflow itself still runs
-// its own workflow: only a branch ruleset on `prod` on GitHub stops that.
+// A stable release needs the reviewer's record of everything it ships. CLAUDE.md, "Before prod", has the rules.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -30,8 +7,7 @@ import { tmpdir } from 'node:os';
 const RELEASE_FILES = [/^CHANGELOG\.md$/, /^README\.md$/, /^\.claude\/reviews\//];
 /** Files whose `version` fields a release commit may change, and nothing else in them. */
 const VERSION_FILES = ['package.json', 'package-lock.json'];
-/** npm is asked from the temporary directory, with the public registry named for the package's
- *  scope too: a project .npmrc there (a scoped `@vaneui:registry` beats `--registry`) cannot answer. */
+/** A project .npmrc could answer from another registry, so npm runs in the temporary directory. */
 const PUBLIC_REGISTRY = ['--registry=https://registry.npmjs.org/', '--@vaneui:registry=https://registry.npmjs.org/'];
 
 /** @param {string[]} args */
@@ -87,8 +63,7 @@ if (!existsSync(file)) fail(`No review of ${version}: run the reviewer agent ove
 
 const lines = readFileSync(file, 'utf8').split(/\r?\n/);
 /**
- * The value of the one line that starts with `key:`, in the exact form `key: value`. The workflow
- * reads `Commit:` the same way, so the two never pick different lines.
+ * The workflow reads `Commit:` in the same exact form, so the two never pick different lines.
  * @param {string} key @param {RegExp} form @returns {string | null}
  */
 function field(key, form) {
@@ -122,8 +97,7 @@ const below = published
 if (!below) fail(`No stable release of ${name} below ${version} on npm: the first release is published by hand.`);
 const previous = { tag: `v${below.v}` };
 if (!commitOf(previous.tag)) fail(`The tag ${previous.tag} of the previous release is missing: fetch the tags (fetch-depth: 0) before the check.`);
-// a tag can be moved; npm keeps the commit each version was published from (`gitHead`), so the
-// previous release starts where npm says it was built, not where its tag points now
+// a tag can be moved, so the previous release starts at the commit npm recorded
 let gitHead = '';
 try {
   gitHead = execFileSync('npm', ['view', ...PUBLIC_REGISTRY, `${name}@${below.v}`, 'gitHead'], { encoding: 'utf8', cwd: tmpdir() }).trim();

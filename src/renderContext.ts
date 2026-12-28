@@ -5,13 +5,7 @@ import type { SanitizePolicy } from "./sanitize";
 
 export type FrontmatterParser = (raw: string) => Record<string, unknown>;
 
-/**
- * Synchronous code-fence highlighter: returns the node placed inside the fence surface.
- *
- * `background` is the color the highlighted code is drawn on. The code block card takes it, so
- * the code sits on one surface instead of a panel of its own inside the card's padding.
- * `prismHighlighter` and `shikiHighlighter` set it from their theme.
- */
+/** `background` is the color the code is drawn on; the code block's card takes it. */
 export type HighlightFn = ((
   code: string,
   language: string | undefined,

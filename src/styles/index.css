@@ -1,64 +1,25 @@
-/* ─────────────────────────────────────────────────────────────────────────
-   @vaneui/md/styles — prose vertical rhythm for rendered documents.
-
-   RULES-ONLY, by design. @vaneui/ui is a PEER dependency of @vaneui/md, so
-   its CSS is always loaded by the consumer — either the prebuilt bundle
-   (`@vaneui/ui/css`) or `@vaneui/ui/vars` + a Tailwind build. This stylesheet
-   does NOT re-bundle vaneui's CSS (that would duplicate it wherever the
-   consumer already loads it, which is always). It only adds the `.vaneui-md`
-   layer, which depends solely on VaneUI's own tokens, so it composes with
-   either setup at zero extra cost.
-
-   MdDocument renders <Col noGap className="vaneui-md">, so this layer owns
-   ALL spacing between blocks. Every value derives from VaneUI variables —
-   never hardcoded px:
-
-     --spacing  the atomic spacing unit — rescales the whole rhythm if a
-                container overrides it (the same knob gap/padding use).
-     --gap      each element's size-scaled gap token (= --gap-unit × --spacing).
-                On a heading it tracks the heading's level (h1 xl → h6 xs) via
-                the ui gap-unit curve, so heading spacing scales with size.
-                (We deliberately do NOT use --fs here: `Title` is responsive
-                and drives its font-size through --fs-desktop/-tablet/-mobile,
-                leaving the base --fs at 16px for every heading — no scaling.)
-
-   The result is the asymmetric prose rhythm — more space ABOVE a heading than
-   below it, scaled to the heading's size — that the mutually-exclusive
-   marginT/marginB props cannot express on a single element.
-
-   Tunable knobs (override on .vaneui-md to re-balance):
-   ───────────────────────────────────────────────────────────────────────── */
+/* Spacing between the blocks of a document, from VaneUI's tokens. Import it next to @vaneui/ui's CSS. */
 .vaneui-md {
-  /* Base rhythm between body blocks (paragraphs, lists, quotes, code, tables).
-     5 × the spacing atom ≈ 20px at the default --spacing — the roomy body
-     rhythm of editorial docs (GitHub uses ~16px, long-form prose ~20px). */
+  /* 20px at the default --spacing. */
   --md-block-space: calc(var(--spacing) * 5);
 
-  /* Space ABOVE a heading = this ratio × the heading's own size-scaled --gap,
-     floored at the base rhythm (see rule below). At 4 this lands editorial-doc
-     magnitudes (h2 ≈ 40px, h3 ≈ 32px), so section breaks read clearly. */
+  /* Space above a heading, as a multiple of its own --gap: h2 40px, h3 32px. */
   --md-heading-ratio: 4;
 
-  /* Space BELOW a heading — the first block hugs it (tight, asymmetric):
-     ≈12px so a heading pairs with its content, well under the body rhythm. */
+  /* Smaller than the space above, so a heading stays with its text. */
   --md-after-heading-space: calc(var(--spacing) * 3);
 }
 
-/* Uniform rhythm — every block after the first. The owl selector (`* + *`)
-   means the first block never carries a leading margin. */
 .vaneui-md > * + * {
   margin-block-start: var(--md-block-space);
 }
 
-/* Tighten the block immediately after a heading (heading → body hug).
-   Placed before the heading rule so a heading that follows a heading still
-   gets its full top space (equal specificity → later rule wins). */
+/* Before the heading rule, so a heading after a heading keeps its full space above. */
 .vaneui-md > :is(h1, h2, h3, h4, h5, h6) + * {
   margin-block-start: var(--md-after-heading-space);
 }
 
-/* The heading's own space above: scales with its size via --gap, but never
-   less than the base block rhythm (so h5/h6 aren't tighter than a paragraph). */
+/* --gap grows with the heading's level; --fs does not, since Title sets it per screen size. */
 .vaneui-md > :is(h1, h2, h3, h4, h5, h6) {
   margin-block-start: max(
     var(--md-block-space),
@@ -66,8 +27,6 @@
   );
 }
 
-/* First block never gets a leading margin (covers a document that opens on a
-   heading). Most specific, so it wins over the heading rule above. */
 .vaneui-md > :first-child {
   margin-block-start: 0;
 }

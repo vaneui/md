@@ -130,8 +130,6 @@ describe('Md Component Tests', () => {
       const listItems = container.querySelectorAll('li');
       expect(listItems).toHaveLength(3);
       listItems.forEach(listItem => {
-        // ListItems inherit color from parent List
-        // List items inherit from parent list styling
         expect(listItem).toHaveClass('text-(--text-color)'); // primary is now default
       });
     });
@@ -164,8 +162,6 @@ describe('Md Component Tests', () => {
       let h1 = container.querySelector('h1');
       // Default appearance may not be visible as explicit CSS class
 
-      // Test with different appearance by checking if Title component can accept appearance props
-      // Since our MdHeading component passes through props, it should work with VaneUI Title props
       const customContent = '# Custom Title';
       rerender(
         <ThemeProvider theme={defaultTheme}>
@@ -633,8 +629,7 @@ This is a paragraph with [a link](https://example.com).
       const { container } = render(
         <Md content={content} parseFrontmatter={parseYaml} components={defaultRegistry} />
       );
-      // the `primary`/`filled` flags in the shorthand key must reach the Card as
-      // props, not just render its children (asserted via the emitted data-attrs)
+      // the flags in the key must reach the Card as props
       const card = container.querySelector('[data-appearance="primary"][data-variant="filled"]');
       expect(card).toBeInTheDocument();
       expect(screen.getByText('Body')).toBeInTheDocument();

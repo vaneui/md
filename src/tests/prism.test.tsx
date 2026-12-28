@@ -18,9 +18,7 @@ const contrast = (a: number[], b: number[]) => {
   return (hi + 0.05) / (lo + 0.05);
 };
 
-// One snippet per grammar the default theme colors: comments, strings, numbers, booleans,
-// keywords, functions, regexes, class names, tags, attributes, selectors, at-rules, properties,
-// URLs, doctypes, namespaces, inserted and deleted lines.
+// One snippet per grammar the theme colors.
 const SNIPPETS: Array<[string, string]> = [
   ['tsx', '// a comment\n/* block */\nimport { x } from "y";\nconst n = 42, ok = true, re = /a+b/g, s = `t${n}`;\nexport default function App<T>(props: T) {\n  return <Tag attr="v" on={n}>{props.name}</Tag>;\n}\nclass A extends B { static y = null; }\nconst g = () => n;'],
   ['css', '@media (max-width: 40rem) { .a > #b:hover { color: red; background: url(x.png) !important; } }'],
@@ -95,8 +93,7 @@ describe('prismHighlighter', () => {
       unmount();
     }
     expect(low).toEqual([]);
-    // The snippets reach every color the theme draws (comments, keywords, plain text and
-    // punctuation, strings, numbers, attribute names, functions), not only the plain text.
+    // Not only the plain text color.
     expect(colors.size).toBeGreaterThanOrEqual(7);
   });
 });

@@ -11,9 +11,7 @@ import { tokenize } from '../tokenizer';
 import { parseYamlFrontmatter } from '../yaml';
 import { runWithTimeout } from './runWithTimeout';
 
-// Tag syntax the parser cannot read, and tags that are never closed, must
-// render valid HTML: no block inside a paragraph, no paragraph inside a
-// paragraph. React reports invalid nesting through console.error.
+// React reports invalid nesting through console.error.
 let errorSpy: jest.SpyInstance;
 beforeEach(() => {
   errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});

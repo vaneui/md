@@ -15,25 +15,7 @@ import { parseYamlFrontmatter } from '../yaml';
 import { defaultTheme } from '@vaneui/ui';
 import type { MdProps } from '../types';
 
-// Markdoc passes the value of a tag attribute as it is written, whatever its type: the schema's
-// `type` is checked by `Markdoc.validate`, never when the document renders. Every built-in node
-// takes the global `id` and `class` attributes, and some declare their own (`colspan` and
-// `rowspan` on a table cell, `width` and `align` on a header cell, `content` and `language` on a
-// code block). An annotation sets them in plain Markdown, `# Heading {% id={toString: 1} %}`,
-// and a frontmatter variable can hold any YAML value (`{% id=$markdoc.frontmatter.x %}`). The
-// renderers spread the value onto their element, and React writes an attribute's value as text:
-// - an object whose own `toString` is not a function (`{toString: 1}`, `{toString: null}`), or a
-//   list holding one, made React throw "Cannot convert object to primitive value" on the server
-//   and in a client render, so the whole document rendered nothing, with the default config and
-//   under `untrustedPreset`, which keeps the tag syntax;
-// - a code block's `content` that is not text made React throw "Objects are not valid as a React
-//   child", and a `language` that is not text was written as `Code, [object Object]`;
-// - any other map or list was written as junk (`id="[object Object]"`, `id="1,2"`,
-//   `colSpan="[object Object]"`), and NaN and Infinity as `NaN` (with a React error) and
-//   `Infinity`.
-// Such a value is not written: the element renders as it does without that attribute, and the
-// rest of the document renders. A string and a finite number are written as before; React writes
-// nothing for a boolean, as before, and must not log an error for it either.
+// Markdoc passes an attribute as written, whatever its type, and React throws on some of these values.
 
 /** Fails the test on a `console.error`, which is how React reports a value it cannot write. */
 const failOnConsoleError = (): void => {
@@ -230,7 +212,6 @@ const SITES: readonly Site[] = [
 
 const siteName = ({ name, attribute }: Site): string => `${attribute} on ${name}`;
 
-/** A document of the sites, each with its attribute set to the value written `value` (or without it), then a last paragraph. */
 const documentOf = (sites: readonly Site[], value?: AttributeValue): string =>
   withFrontmatter([...sites.map((site) => site.markdown(value?.markdoc)), 'The end.'].join('\n\n'), value);
 
@@ -277,11 +258,7 @@ const PRESETS: Array<[string, Partial<MdProps>]> = [
 const base: Partial<MdProps> = { parseFrontmatter: parseYamlFrontmatter };
 
 test('every node the Markdown can annotate, and each attribute it declares, has a site', () => {
-  // The nodes whose element an annotation reaches: a block's inline annotations go to the block
-  // (a paragraph, a heading, a tight list item, a table cell), a code block's to the block, and a
-  // `{% table %}` tag's attributes to its table. Links, images, emphasis, inline code, rules,
-  // lists, quotes, table rows and sections take none from the Markdown: their annotations land on
-  // the block around them (see the transform hook below for those renderers).
+  // Links, images and the like take no annotation: it lands on the block around them.
   const nodesSetting = (site: Site) =>
     [...Markdoc.parse(site.markdown('"x"')).walk()].filter((node) => node.type !== 'tag' && node.attributes[site.attribute] === 'x');
   const annotated = new Set(SITES.flatMap((site) => nodesSetting(site).map((node) => node.type)));
@@ -420,10 +397,7 @@ describe('controls: React writes nothing for a boolean, as before, and logs no e
   });
 });
 
-// `class` is the other global attribute. Markdoc's own `class` type reads it before any renderer
-// sees it: a string as it is, and any other value as the names of its keys whose values are
-// truthy (`{a: 1}` is `a`, `{toString: 1}` is `toString`, a list its indexes), so a renderer
-// always gets text or nothing, and the document renders.
+// Markdoc's own `class` type turns any value into text before a renderer sees it.
 
 describe('class, set by the Markdown: Markdoc reads it as text, and the document renders', () => {
   failOnConsoleError();
@@ -446,11 +420,7 @@ describe('class, set by the Markdown: Markdoc reads it as text, and the document
   });
 });
 
-// `Markdoc.validate` checks each attribute against its schema's `type` and reports a value of
-// another type. A schema that turned the value into text there (`String(value)`, a template
-// string, `matches`, whose message Markdoc writes with the value in it) made validation throw on
-// such a value instead of reporting it, as the partial tag's `file` type did (partials.test.tsx).
-// The package's nodes and its `include` tag report it (passes before the change).
+// A schema that turns the value into text would throw here instead of reporting it.
 
 describe("Markdoc.validate, with the package's config, on every site holding a value that is not text (passes before the change)", () => {
   const config = { nodes: defaultNodesConfig, tags: defaultTagsConfig } as Config;
@@ -513,14 +483,7 @@ describe('with tagSyntax: false (a prop or a preset)', () => {
   });
 });
 
-// A transform hook (an app's own, or a preset's) can give any attribute any value, and an app's own
-// node can declare more. The renderers Markdown cannot annotate (links, images, emphasis, inline code,
-// rules, lists, quotes, table rows and sections, the document, the error cards) put their attributes
-// on an element the same way, so each of them drops a value React cannot write too: the global `id`,
-// and each node's own attributes (`href` and `title` on a link, `src`, `alt` and `title` on an image,
-// `content` on inline code and on a code block, `language` on a code block, `colspan` and `rowspan`
-// on a cell, `width` on a header cell, `start` on a list). The element renders as it does without
-// that attribute.
+// A hook can set any attribute, also on the renderers an annotation cannot reach.
 
 const HOOK_DOCUMENT = [
   '# Heading',
@@ -640,14 +603,7 @@ describe("an attribute value React cannot write, given to any renderer by a tran
   });
 });
 
-// A transform hook can give a renderer a `theme` too. Every built-in renderer but the line breaks and
-// `MdInline` renders a `@vaneui/ui` component, which takes a `theme` prop in place of the theme of
-// its `ThemeProvider` and calls its `getComponentConfig` method. A `theme` that is anything else (a
-// string such as `"dark"`, a number, a boolean, `null`, `undefined`, a function) reached the component
-// as it was, which threw "theme.getComponentConfig is not a function", so the whole document
-// rendered nothing; a map or a list was dropped already, as plain data. Such a `theme` is dropped, and
-// the document renders as without it. A component theme (an object with a `getComponentConfig`
-// method) is the one value the component can render through, so it is kept.
+// A component renders through its `theme` prop, so anything but a component theme made it throw.
 
 /** Every built-in renderer, by the name a transform hook gives its tag. */
 const BUILT_IN_RENDERERS = Object.keys(defaultComponents);
@@ -655,10 +611,7 @@ const BUILT_IN_RENDERERS = Object.keys(defaultComponents);
 /** Built-in renderers that render no element of their own: they ignore their props. */
 const NO_ELEMENT = ['MdHardbreak', 'MdSoftbreak'];
 
-/**
- * A paragraph of the built-in renderers no default node renders (`MdText`, `MdInline`) and both line
- * breaks, added by the hook after the last paragraph, so the hook reaches every built-in renderer.
- */
+/** No default node renders `MdText` and `MdInline`, so the hook adds them. */
 const extraParagraph = () =>
   new Markdoc.Tag('MdParagraph', {}, [
     new Markdoc.Tag('MdText', {}, ['Text tag']),
@@ -668,7 +621,6 @@ const extraParagraph = () =>
     'Last words.',
   ]);
 
-/** A hook that adds `extraParagraph`, then gives the tags of the renderers named the `theme` passed (none when no value is passed). */
 const themeHook = (names: readonly string[], ...theme: [unknown?]): MdTransform => (tree) => {
   if (!Array.isArray(tree) && Markdoc.Tag.isTag(tree)) tree.children.push(extraParagraph());
   visit(tree, (tag) => names.includes(tag.name), (tag) => {
@@ -747,11 +699,7 @@ describe('a theme a transform hook gives a built-in renderer, that is no compone
     );
   });
 
-  /**
-   * Whether two rendered documents are the same DOM: the same elements, text and attribute values,
-   * ids from `useId` aside, in any attribute order (an element MdStream keeps from an earlier step
-   * gets an attribute added later at the end of its list).
-   */
+  /** Ids from `useId` and the order of the attributes may differ. */
   const sameDom = (received: HTMLElement, expected: HTMLElement): boolean => {
     const normalized = (root: HTMLElement) => {
       const copy = root.cloneNode(true) as HTMLElement;
@@ -800,18 +748,7 @@ describe('a component theme a transform hook gives a built-in renderer', () => {
   });
 });
 
-// A transform hook can give a built-in renderer a `className`, a `class` (Markdoc's renderer passes a
-// truthy one on as `className`) and a `tag`. Every renderer's element is a `@vaneui/ui` component,
-// which splits its `className` into classes and renders its `tag` as the element: a number or a
-// boolean there reached the component as it was, which threw `className.split is not a function`
-// or "Element type is invalid", so the whole document rendered nothing. Such a value is dropped, and
-// the document renders as without it; so is any other `tag` that names no element (`null`,
-// `undefined`, an empty string), which made a renderer that writes its own tag before the hook's
-// (`MdParagraph`, `MdStrong`, `MdEm`, `MdS`, `MdText`) lose it. A map or a list was dropped already,
-// as plain data. A string `className` or `class` and a string or component `tag` keep working.
-// `as` is the new name of the `tag` prop: the next minor of `@vaneui/ui` adds it, and it wins over the `tag` a
-// renderer writes. It is checked like `tag`. The installed `@vaneui/ui` writes it as an attribute, so
-// there a dropped one leaves nothing on the element.
+// A number as `className` or an empty `tag` made the element throw or lose its own tag.
 
 /** Values of `className` or `class` that are no class names. */
 const NOT_CLASS_NAMES: ReadonlyArray<[string, unknown]> = [
@@ -847,7 +784,6 @@ const NOT_TAGS: ReadonlyArray<[string, unknown]> = [
 /** Every built-in renderer that renders an element of its own. */
 const ELEMENT_RENDERERS = BUILT_IN_RENDERERS.filter((name) => !NO_ELEMENT.includes(name));
 
-/** A hook that adds `extraParagraph`, then gives the tags of the renderers named the attribute `attribute` (nothing when no value is passed). */
 const givenHook = (names: readonly string[], attribute: string, ...value: [unknown?]): MdTransform => (tree) => {
   if (!Array.isArray(tree) && Markdoc.Tag.isTag(tree)) tree.children.push(extraParagraph());
   visit(tree, (tag) => names.includes(tag.name), (tag) => {
@@ -966,9 +902,7 @@ describe('controls: a string className or class and a string or component tag a 
   });
 });
 
-// `writableProps` is what `<Md>` passes a built-in renderer's props through. The installed `@vaneui/ui` writes
-// `null` and `undefined` as nothing, so only the props themselves show that an `as` holding one is
-// dropped: with a `@vaneui/ui` that knows `as` it would win over the `tag` the renderer writes.
+// The installed `@vaneui/ui` writes an empty `as` as nothing, so only the props show that it is dropped.
 
 describe('writableProps: `tag` and `as` pass only when they name an element', () => {
   const Component = (props: React.HTMLAttributes<HTMLElement>) => <aside {...props} />;
@@ -1023,9 +957,7 @@ describe('writableProps: `tag` and `as` pass only when they name an element', ()
   });
 });
 
-// Markdoc passes on only the attributes a node declares, `id` and `class`, so the Markdown itself can
-// give a built-in renderer neither name. With a `@vaneui/ui` that knows `as` that is what keeps
-// `# Heading {% as="script" %}` a heading.
+// Markdoc passes on only the attributes a node declares.
 
 describe('an annotation in the Markdown cannot name the element of a node (passes before the change)', () => {
   failOnConsoleError();
@@ -1050,8 +982,7 @@ describe('an annotation in the Markdown cannot name the element of a node (passe
   });
 });
 
-// The peer range of `@vaneui/ui` starts at 1.5, which knows `tag` alone: a renderer that named its element with
-// `as` would render the default one there, with an `as` attribute on it.
+// The oldest supported `@vaneui/ui` does not know `as`.
 
 describe('the built-in renderers name their element with `tag`, which every supported @vaneui/ui knows (passes before the change)', () => {
   failOnConsoleError();

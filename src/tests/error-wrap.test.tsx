@@ -6,10 +6,7 @@ import { defaultRegistry } from '../registry';
 import { chartsRegistry } from '../charts';
 import { parseYamlFrontmatter } from '../yaml';
 
-// An error card quotes what it could not read: a YAML line, a file name, a URL. A long token in
-// it has to break inside the card, or it widens the page on a phone. VaneUI breaks long tokens in
-// its typography components (overflow-wrap: anywhere on .vane-text and the titles), not in a
-// Card, so every word of an error card has to sit in one of them.
+// A Card does not break a long token, so every word of an error must sit in a typography component.
 
 const LONG_URL = `https://example.com/${'a-very-long-path-segment/'.repeat(12)}end`;
 const WRAPPING = '.vane-text, .vane-title, .vane-section-title, .vane-page-title';

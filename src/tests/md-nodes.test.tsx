@@ -6,12 +6,7 @@ import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { Md } from '../components/md';
 
-/**
- * Expands every `:is(...)` and `:where(...)` in a selector into plain selectors (`:is(.a, .b) > .c`
- * into `.a > .c` and `.b > .c`), which the test DOM can match: it does not read nested `:is()`
- * with combinators. The two match the same elements, and a `:where()` left in place would be
- * expanded once per argument inside it, which multiplies the selectors past the memory limit.
- */
+/** The test DOM does not match nested `:is()` with combinators. */
 function expandIs(selector: string): string[] {
   const match = /:(?:is|where)\(/.exec(selector);
   if (!match) return [selector];
@@ -230,15 +225,9 @@ describe('Md Component - Node Rendering Tests', () => {
     });
 
     test('quoted text keeps the page type size: no Card panel size rule of @vaneui/ui reaches it', () => {
-      // @vaneui/ui 1.8 sets a Title, Text or List that sits directly in a Card (or in a Col, Stack
-      // or Row there) at a smaller panel size. The quote is a Card, but quoted prose reads at the
-      // size of the text around it, as it did before 1.8. The selectors come from the installed
-      // stylesheet, so the test follows the rule if @vaneui/ui changes it.
+      // A Card sets its direct children smaller, but quoted prose keeps the size of the text around it.
       const css = fs.readFileSync(path.resolve(__dirname, '../../node_modules/@vaneui/ui/dist/vars.css'), 'utf8');
-      // Before 1.8.6 the rules are plain selectors through the Card. Since then they sit in
-      // `@scope (.vane-card, ...) to (:not(:scope, <parts and layout boxes>) > :not(:scope))`:
-      // an element is in the panel only while every element between it and the Card is one of
-      // the listed parts or layout boxes. The test DOM matches no `@scope`, so it reads the list.
+      // The test DOM matches no `@scope`, so the test reads its list of parts.
       const panelSelectors: string[] = [];
       const scopeContinues: string[][] = [];
       const root = postcss.parse(css);

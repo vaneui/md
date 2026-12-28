@@ -8,6 +8,11 @@ the release commit.
 
 ## Unreleased
 
+### Changed
+
+- The package is smaller: comments in the shipped code and types are one line each. The props of `<Md>`
+  and the options of `resolveIncludes` keep a one-line hint in your editor, and the README has the rest.
+
 ## 1.7.2
 
 `2026-12-25`

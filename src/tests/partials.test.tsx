@@ -309,14 +309,7 @@ describe('partials: validation', () => {
   });
 });
 
-// `Markdoc.validate` runs the partial tag's `file` type (`PartialFile` in src/tags.ts) on the
-// attribute as the Markdown writes it, and Markdoc passes any value there: `{% partial
-// file={toString: 1} /%}`, or, once the variables are resolved, a frontmatter variable that holds a
-// YAML map. The type built its message with `String(file)`, so a map whose own `toString` is not a
-// function, or a list holding one, made `Markdoc.validate` throw "Cannot convert object to
-// primitive value" instead of reporting the tag, and any other map or list was named as junk
-// ("Partial `[object Object]` not found", "Partial `1,2` not found"). Validating such a document
-// returns the partial's own error, which names no junk.
+// Validation turned the value into text and threw instead of reporting the tag.
 
 /** File attribute values that are not text, as the Markdown writes them and as YAML reads them. */
 const FILE_VALUES: ReadonlyArray<[kind: string, value: string]> = [
@@ -357,13 +350,10 @@ const validated = (ast: Node, config: Config): ValidateError[] => {
   return result;
 };
 
-/** Junk a value that is not text turns into when it is made text: `[object Object]`, a list's items joined by commas. */
+/** What a value that is not text becomes when it is made text. */
 const JUNK = /\[object |`1,2`|"1,2"|'1,2'/;
 
-/**
- * The errors on tags. The default nodes report attributes Markdoc gives them that they do not
- * declare (`marker` on a list, `frontmatter` on the document), whatever the partial holds.
- */
+/** The default nodes report attributes of Markdoc's own, whatever the partial holds. */
 const ofTags = (result: ValidateError[]): ValidateError[] => result.filter(({ type }) => type === 'tag');
 
 /** The partial's own error, and no other on a tag: one, an error, naming the attribute and no junk. */
@@ -407,10 +397,6 @@ describe('partials: validating a file attribute that is not text, with the packa
     expect(unknown.error.message).toContain('nope.md');
   });
 });
-
-// The same values when the document renders, and on the include fallback tag: the tags check the
-// type before they read the value, so they render an error in place and the rest of the document
-// (passes before the change).
 
 describe('partials: rendering a file attribute that is not text (passes before the change)', () => {
   /** Fails the test on a `console.error`, which is how React reports a value it cannot write. */
@@ -519,8 +505,7 @@ describe('partials: errors', () => {
     ['the link-text flag', '"$$vaneui:inLink": false'],
     ['the partial file name', '"$$partial:filename": "other.md"'],
   ])('ignores %s in the variables attribute, so it cannot reset cycle tracking', (_label, reserved) => {
-    // The tag sets these keys itself, so they change nothing: the inner self.md
-    // renders with the same variables as the outer one, a direct cycle.
+    // The tag drops these keys, so this is still a direct cycle.
     const { container } = renderMd('{% partial file="self.md" /%}', {
       partials: { 'self.md': `Self\n\n{% partial file="self.md" variables={${reserved}} /%}` },
     });

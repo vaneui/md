@@ -70,11 +70,7 @@ export const defaultRegistry: ComponentRegistry = {
   Title,
 };
 
-// The floor knows these components by identity (`libraryComponent` in `specComponent.ts`): a fence
-// prop named `theme` is dropped on each of them (they render through the theme they are given, and
-// a YAML value is none), and a `ListItem` `icon` or a `Blockquote` `cite` that is no React node (a
-// map, or a list holding one) is dropped too. React threw on both, and the whole document rendered
-// nothing. An app's own registry component keeps such props as they come.
+// A fence may not set these: a component throws on a `theme` or a content prop that YAML can hold.
 markLibraryComponents(Object.values(defaultRegistry), new Map<unknown, readonly string[]>([
   [ListItem, ["icon"]],
   [Blockquote, ["cite"]],

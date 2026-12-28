@@ -8,14 +8,7 @@ import { composeTransforms } from "./transform";
 import type { SanitizePolicy } from "./sanitize";
 import { strictSanitizePolicy } from "./sanitize";
 
-/**
- * A distributable bundle of renderer configuration. Compose several with
- * `createMd().use(...)` or the `presets` prop on `<Md>`. A preset can
- * contribute Markdoc config (nodes/tags/functions/variables/partials), renderer swaps
- * (components), vaneui-fence allowlist entries (registry), per-renderer visual
- * defaults (rendererTheme), a highlight hook, a post-transform, a sanitize
- * policy, and co-shipped CSS.
- */
+/** A bundle of renderer configuration, for `createMd().use(...)` or the `presets` prop of `<Md>`. */
 export interface MdPreset {
   nodes?: MdNodesConfig;
   tags?: Record<string, unknown>;
@@ -145,11 +138,7 @@ function mergeConfigObjects(a?: MdConfig, b?: MdConfig): MdConfig | undefined {
   };
 }
 
-/**
- * Apply resolved preset values UNDER explicit `<Md>` props, so an explicit
- * prop always wins over a preset-supplied value. Transforms compose (preset
- * first, then the explicit prop).
- */
+/** An explicit `<Md>` prop wins over a preset's value; transforms run preset first. */
 export function applyPresetProps(resolved: ResolvedPreset, props: MdProps): MdProps {
   const transforms = [resolved.transform, props.transform].filter(Boolean) as MdTransform[];
   return {
@@ -164,5 +153,5 @@ export function applyPresetProps(resolved: ResolvedPreset, props: MdProps): MdPr
   };
 }
 
-/** A preset for untrusted content: applies `strictSanitizePolicy` (prop allow-list, navigation URL schemes only) to `vaneui` fences. */
+/** For untrusted content: applies `strictSanitizePolicy` to `vaneui` fences. */
 export const untrustedPreset: MdPreset = { sanitize: strictSanitizePolicy };

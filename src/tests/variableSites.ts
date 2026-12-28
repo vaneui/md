@@ -4,9 +4,7 @@ import { render } from '@testing-library/react';
 import { FORBIDDEN_ATTRIBUTES, FORBIDDEN_ELEMENTS } from './fencePayloads';
 import { runWithTimeout } from './runWithTimeout';
 
-// Shared by the tests of untrusted variable data (tag-shape-data.test.tsx, class-instance-data.test.tsx)
-// and of what a `transform` hook returns (transform-result.test.tsx): the places the Markdown reads a
-// variable, and the checks every rendered document passes.
+// The places the Markdown reads a variable, and the checks every rendered document passes.
 
 /** Fails the test on a `console.error`, which is how React reports an element or a value it cannot render. */
 export const failOnConsoleError = (): void => {
@@ -24,11 +22,7 @@ export const normalize = (html: string): string => html.replace(/«r[0-9a-z]+»/
 
 export const FORBIDDEN_SELECTOR = FORBIDDEN_ELEMENTS.join(',');
 
-/**
- * Whether two rendered documents are the same DOM: the same elements, text and attribute values,
- * ids from `useId` aside, in any attribute order (an element MdStream keeps from an earlier step
- * gets an attribute added later at the end of its list).
- */
+/** Ids from `useId` and the order of the attributes may differ. */
 export const sameDom = (received: HTMLElement, expected: HTMLElement): boolean => {
   const normalized = (root: HTMLElement) => {
     const copy = root.cloneNode(true) as HTMLElement;
@@ -81,11 +75,7 @@ export const PARTIALS = {
   inline: 'inline {% $value %} text',
 };
 
-/**
- * A place the Markdown reads the variable `v`, with the words around it that must still render. A
- * site whose value is an attribute (`attribute: true`) puts the value in an element's attribute,
- * not in its content.
- */
+/** `attribute: true` when the site puts the value in an attribute, not in its content. */
 export interface Site {
   name: string;
   markdown: (v: string) => string;

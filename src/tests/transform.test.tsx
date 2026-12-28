@@ -200,8 +200,6 @@ describe('headingAnchors prefix: several documents on one page', () => {
     expect(ids(container)).toEqual([]);
   });
 
-  // Two chat messages, each with a "Setup" heading: every id on the page is unique, and each
-  // self-anchor leads to the heading in its own document.
   it.each<[string, typeof Md | typeof MdStream]>([
     ['Md', Md],
     ['MdStream', MdStream],
@@ -229,12 +227,7 @@ describe('headingAnchors prefix: several documents on one page', () => {
   });
 });
 
-// Markdoc passes an annotation's value as it is written, so `{% id=12 %}` gives a heading the number
-// 12 and `{% id=0 %}` the number 0. The heading renderer writes a finite number as its digits, so
-// such a heading carries `id="12"` or `id="0"`, and headingAnchors treats it as the id the document
-// set: a later heading whose slug is `12` gets `12-1` (1.7.0 ignored the number and gave both `12`,
-// two elements with one id), and `{% id=0 %}` stays `id="0"` and links to `#0` (1.7.0 read 0 as no id
-// and replaced it with a slug). A prefix goes only before the ids headingAnchors makes.
+// The renderer writes a finite number as an id, so it counts among the ids in use.
 
 describe('headingAnchors, given a heading whose id the document set to a number', () => {
   const headings = (root: ParentNode) =>
@@ -297,8 +290,6 @@ describe('headingAnchors, given a heading whose id the document set to a number'
     ]);
   });
 
-  // Two chat messages: one sets a heading's id to 12, the other to 0. Each has its own prefix, so no
-  // id is on the page twice, and every self-link leads to a heading in its own document.
   it.each<[string, typeof Md | typeof MdStream]>([
     ['Md', Md],
     ['MdStream', MdStream],

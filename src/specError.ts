@@ -4,13 +4,7 @@ import type { SanitizePolicy } from "./sanitize";
 import { expandShorthand, sanitizeSpecProps, type ComponentRegistry, type ComponentSpec } from "./spec";
 import { MAX_SPEC_DEPTH, registeredComponent } from "./specComponent";
 
-/**
- * The first error card a spec would render: the message a registry component's fence check
- * (`FENCE_CHECK`) returns for the props the fence passes it, or `undefined` when every component
- * renders. Walks the spec the way `renderSpec` does (shorthand, depth cap, `allowComponents`,
- * sanitized props, no `id` that is not a string or a finite number). Internal: `MdStream` holds a
- * streaming fence while this finds an error, and no entry exports it.
- */
+/** The first error card a spec would render, or `undefined`. Walks the spec as `renderSpec` does. */
 export function specError(
   spec: unknown,
   registry: ComponentRegistry,

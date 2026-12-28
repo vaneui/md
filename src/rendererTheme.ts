@@ -60,22 +60,12 @@ import {
   type TdProps,
 } from "@vaneui/ui";
 
-/**
- * Extracts only the boolean fields from a component's props type. Mirrors
- * vaneui's internal helper used in `ThemeDefaults` — strips className,
- * children, HTMLAttributes, callbacks, and string/ReactNode fields, leaving
- * just the visual boolean props.
- */
+/** The boolean fields of a component's props type. */
 type BooleanKeys<T> = {
   [K in keyof T as T[K] extends boolean | undefined ? K : never]: boolean;
 };
 
-/**
- * Theme-slot prop type for a renderer that wraps a known VaneUI component.
- * Gives consumers IDE autocomplete restricted to that component's valid
- * boolean visual props (no event handlers, no ARIA, no callbacks), plus
- * `className` and `tag` which are always meaningful as theme overrides.
- */
+/** The visual props of the component a slot styles, plus `className` and `tag`. */
 export type SlotPropsOf<T> = Partial<BooleanKeys<T>> & {
   /** Additional CSS classes to merge with theme classes */
   className?: string;
@@ -83,13 +73,7 @@ export type SlotPropsOf<T> = Partial<BooleanKeys<T>> & {
   tag?: React.ElementType;
 };
 
-/**
- * Kitchen-sink boolean prop type — intersection of every vaneui category.
- * Used as the slot type for renderers that don't wrap a known VaneUI
- * component (mdInline, mdHardbreak, mdSoftbreak, mdThead, mdTbody, mdTr,
- * mdTd, mdTh) and as the merge function's internal type. Exported as an
- * escape hatch.
- */
+/** Every VaneUI boolean prop, for the slots of renderers that wrap no VaneUI component. */
 export type MdRendererProps =
   & BaseProps
   & SizeProps
@@ -132,18 +116,7 @@ export type MdRendererProps =
   & HeightProps
   & LetterSpacingProps;
 
-/**
- * One slot per Md renderer. Each slot is typed to the underlying VaneUI
- * component so IDE autocomplete shows only valid props for that component.
- *
- * Naming convention: slot keys mirror the renderer file (MdBlockquote ->
- * mdBlockquote, MdFence -> mdFence, etc.) so consumers can find the slot
- * by looking at the renderer.
- *
- * Each slot is typed against the prop type of the underlying VaneUI component,
- * giving consumers component-specific IDE autocomplete (e.g. `mdHeading` only
- * suggests Title-relevant props; `mdList` only List props).
- */
+/** One slot per renderer, named after its file: MdBlockquote reads `mdBlockquote`. */
 export interface MdRendererTheme {
   // Layout (Card / Col)
   mdBlockquote?: SlotPropsOf<CardProps>;
@@ -151,14 +124,13 @@ export interface MdRendererTheme {
   mdError?: SlotPropsOf<CardProps>;
   mdDocument?: SlotPropsOf<ColProps>;
   mdCode?: SlotPropsOf<CodeProps>;
-  // Typography (Text uses TypographyProps directly; Title and ListItem have
-  // their own dedicated prop types)
+  // Typography
   mdEm?: SlotPropsOf<TypographyProps>;
   mdStrong?: SlotPropsOf<TypographyProps>;
   mdS?: SlotPropsOf<TypographyProps>;
   mdParagraph?: SlotPropsOf<TypographyProps>;
   mdText?: SlotPropsOf<TypographyProps>;
-  /** Inline errors (where a tag is inline, as in a paragraph or heading): a `Text tag="span"`, separate from the `mdError` card. */
+  /** An error inside a paragraph, a heading or a link, apart from the `mdError` card. */
   mdErrorInline?: SlotPropsOf<TypographyProps>;
   mdHeading?: SlotPropsOf<TitleProps>;
   mdItem?: SlotPropsOf<ListItemProps>;
@@ -180,19 +152,10 @@ export interface MdRendererTheme {
   mdSoftbreak?: MdRendererProps;
 }
 
-/**
- * Mirrors the visual signatures previously hardcoded as JSX props on the
- * Md* renderers. Consumers can override per-renderer via <Md rendererTheme>.
- */
+/** The package's look. Override it with `<Md rendererTheme>`. */
 export const defaultRendererTheme: MdRendererTheme = {
-  // The quote bar sits on the inline-start side: left in a left-to-right document, right in a
-  // right-to-left one.
   mdBlockquote: { secondary: true, borderStart: true },
-  // inline code wraps with the paragraph, so it stays inside a phone screen (VaneUI's Code keeps one
-  // line by default). It takes the overflow-wrap of the text around it: `anywhere` in a Text, Title
-  // or list, which lets a long token break and keeps the paragraph inside its column. Code's own
-  // `break-word` would not: the paragraph is as wide as its content and grows to the whole token,
-  // so `breakWords` stays off even where a theme gives Code that default.
+  // Code's own `break-word` would let a long token widen the paragraph, so the paragraph's `anywhere` applies.
   mdCode: { secondary: true, whitespaceNormal: true, breakWords: false },
   mdEm: { italic: true },
   mdStrong: { fontBold: true },
@@ -201,17 +164,7 @@ export const defaultRendererTheme: MdRendererTheme = {
   mdErrorInline: { danger: true },
 };
 
-/**
- * VaneUI's mutually-exclusive prop categories, derived directly from
- * `ComponentKeys` so this list automatically picks up new categories as
- * vaneui evolves (fontWeight, fontStyle, textDecoration, etc.).
- *
- * When a consumer sets ANY key in one of these groups, all sibling keys
- * from the package defaults are dropped before merging — otherwise both
- * would land truthy on the JSX element and the underlying VaneUI component
- * would resolve them by ComponentKeys iteration order rather than consumer
- * intent.
- */
+/** A key a consumer sets drops the default keys of its group, or both would reach the component. */
 const MUTUALLY_EXCLUSIVE_GROUPS: readonly (readonly string[])[] = Object.values(
   ComponentKeys,
 ) as readonly (readonly string[])[];
@@ -233,11 +186,7 @@ function mergeRendererProps(
   return { ...cleaned, ...user };
 }
 
-/**
- * Merge a user-supplied rendererTheme over the package defaults. For each
- * renderer slot the merge is group-aware (see mergeRendererProps) so the
- * consumer's intent on mutually-exclusive props always wins.
- */
+/** Merges a rendererTheme over the defaults, slot by slot. */
 export function mergeRendererTheme(
   defaults: MdRendererTheme,
   user: MdRendererTheme | undefined,

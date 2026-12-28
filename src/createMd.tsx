@@ -23,5 +23,5 @@ export function createMdFor(Base: React.FC<MdProps>): (presets?: MdPreset[]) => 
   return create;
 }
 
-/** Build a preconfigured `<Md>` by chaining presets, e.g. `createMd().use(a).use(b)`; render-time presets come after. */
+/** Builds a preconfigured `<Md>`: `createMd().use(a).use(b)`. */
 export const createMd = createMdFor(Md);

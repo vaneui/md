@@ -7,9 +7,7 @@ import { defaultRegistry } from '../registry';
 import { chartsRegistry } from '../charts';
 import { parseYamlFrontmatter } from '../yaml';
 
-// A reader copies the README's examples. Every Markdown example that holds a `vaneui` fence has
-// to render its components, not an error card or the YAML as code, with the setup the README
-// gives: the YAML parser and the default registry with the charts added.
+// A reader copies these examples, so each must render with the setup the README gives.
 
 const readme = fs.readFileSync(path.join(__dirname, '..', '..', 'README.md'), 'utf8');
 const examples = Array.from(readme.matchAll(/^````(?:md|markdown)\n([\s\S]*?)^````$/gm), (match) => match[1])

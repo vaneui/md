@@ -120,8 +120,7 @@ describe('MdStream', () => {
   });
 });
 
-// One source per feature that used to render differently when every
-// blank-line block was its own document.
+// One source per feature that spans several blocks.
 const CODE = '```js\nconst a = 1;\n\nconst b = 2;\n```';
 const TABLE = '| Name | Value |\n|------|-------|\n| a | 1 |\n| b | 2 |';
 const parity: Array<[name: string, content: string, props?: Partial<MdProps>]> = [
@@ -167,8 +166,7 @@ describe('MdStream renders the same document as <Md>', () => {
     expect(dom(<ServerMd content={content} {...props} />).innerHTML).toBe(expected.innerHTML);
   });
 
-  // A `vaneui` fence whose closing line has not arrived holds its last content that rendered
-  // (stream-fence.test.tsx), so at those steps the stream shows no error where <Md> shows one.
+  // An open fence keeps its last good content, where <Md> shows an error.
   const insideVaneuiFence = (prefix: string) => {
     const markers = prefix.split('\n').filter((line) => /^(```|~~~)/.test(line));
     return markers.length % 2 === 1 && /^(```|~~~)vaneui/.test(markers[markers.length - 1]);

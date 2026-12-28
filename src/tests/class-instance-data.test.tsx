@@ -12,26 +12,7 @@ import { defaultRegistry } from '../registry';
 import { runWithTimeout } from './runWithTimeout';
 import { CONTENT_SITES, FORBIDDEN_SELECTOR, PARTIALS, clientHtml, failOnConsoleError, sameDom, serverHtml, sitesDocument } from './variableSites';
 
-// Variable data reaches the document as it is given, and React renders text, numbers, lists and
-// its own elements as a child, and throws on any other object: "Objects are not valid as a React
-// child". `parseYamlFrontmatter` turns YAML's explicit tags into class instances (`!!timestamp` a
-// Date, `!!set` a Set, `!!omap` a Map), and the `frontmatter` prop, `config.variables` and a preset's
-// `variables` take any value an app gives. So `{% $markdoc.frontmatter.x %}` with
-// `x: !!timestamp 2001-12-14` stopped the whole document, with `untrustedPreset` too, and so did a
-// `Date`, a `RegExp`, an `Error`, a `URL`, a boxed `Number`, an instance of an app's own class, or a
-// `Set` or `Map` holding a map; a `Promise` suspended the render, which the server cannot finish and a
-// client render never shows. React iterates a Set or a Map, so a member shaped like a Markdoc tag
-// reaches it as a member, not as a tag. A function or a symbol made React log an error.
-//
-// Such a value renders as nothing or as text (which one is not pinned), at every site the Markdown
-// reads it as content, also inside a list or a map; the rest of the document renders, nothing is
-// thrown or logged, and no `[object ...]` text appears. A Set or Map member shaped like a tag renders
-// no forbidden element. Through `<Md>`, the client `Md` and `MdStream` (also streamed), in client
-// and server markup, with the default config and `untrustedPreset`.
-//
-// The same YAML tags reach a `vaneui` fence's props (`CLASS_INSTANCE_FENCE_PAYLOADS`): at the floor a
-// Date or a Map `title` was written as `title="[object Object]"`, and a Buffer as a component's
-// value was read as props named `0`, `1`, ..., which React logged as invalid attribute names.
+// YAML's explicit tags and app data give class instances, which React throws on as children.
 
 /** An app's own class: an instance of it is no plain data. */
 class Point {
@@ -41,7 +22,7 @@ class Point {
   ) {}
 }
 
-/** Values only JavaScript can give (the `frontmatter` prop, `config.variables`, a preset), each made fresh per render. */
+/** Values only JavaScript can give, made fresh for each render. */
 const JS_VALUES: Array<[name: string, value: () => unknown]> = [
   ['a Date', () => new Date(0)],
   ['a Set holding a map', () => new Set([{ b: 1 }])],
@@ -55,8 +36,7 @@ const JS_VALUES: Array<[name: string, value: () => unknown]> = [
   ["an instance of the app's own class", () => new Point()],
   ['a boxed Number', () => new Number(7)],
   ['a boxed Boolean', () => new Boolean(true)],
-  // A pending one: React suspends on a promise child and, once it settles, logs from outside the
-  // test, which would stop the whole run before the change.
+  // Never settles: React would log from outside the test and stop the run.
   ['a Promise', () => new Promise(() => undefined)],
   ['a function', () => () => 'called'],
   ['a symbol', () => Symbol('s')],
@@ -73,7 +53,6 @@ const YAML_VALUES: Array<[name: string, yaml: string]> = [
   ['!!binary (a Buffer, passes before the change)', '!!binary aGVsbG8='],
 ];
 
-/** How a value is held: as it is, or inside a list or a map (as the tag-shape tests do), and how the Markdown reads it. */
 const WRAPPINGS: Array<[name: string, wrap: (value: unknown) => unknown, wrapYaml: (yaml: string) => string, read: string]> = [
   ['as it is', (value) => value, (yaml) => yaml, ''],
   ['in a list, after a string', (value) => ['before', value], (yaml) => `[before, ${yaml}]`, ''],
@@ -106,7 +85,6 @@ const propsOf = (own: Partial<MdProps>, level: Partial<MdProps>, variable: strin
 /** The words of every site, which render whatever the value is. */
 const SITE_WORDS = CONTENT_SITES.flatMap((site) => site.words);
 
-/** Client and server markup of `element()`: inert, with every site's words and "The end." (`element` makes the values fresh for each render). */
 const expectRendered = (element: () => React.ReactElement, renders: Array<'client' | 'server'> = ['client', 'server']): void => {
   for (const kind of renders) {
     const host = document.createElement('div');
@@ -215,9 +193,7 @@ describe('a Set or Map member shaped like a Markdoc tag', () => {
 describe('variable data that is a class instance, streamed one character at a time', () => {
   failOnConsoleError();
 
-  // A function or a symbol is left out: React's client renderer logs its error once per component,
-  // so after the tests above a client render alone shows nothing; the tests above check the server
-  // markup too, which logs it every time.
+  // React logs a function or a symbol once per component, so a client render alone would show nothing here.
   const STREAMED = JS_VALUES.filter(([name]) =>
     ['a Date', 'a Set holding a map', 'a Map holding a map', "an instance of the app's own class", 'a Promise'].includes(name),
   );

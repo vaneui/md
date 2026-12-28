@@ -1,5 +1,4 @@
-// Shared by the client and server sanitize tests: `vaneui` fence payloads that
-// must never inject markup or run script, with or without a sanitize policy.
+// `vaneui` fences that must never inject markup or run script, with or without a policy.
 
 /** A `vaneui` fence around a YAML body. */
 export const fence = (yaml: string): string => ['```vaneui', yaml, '```'].join('\n');
@@ -44,14 +43,7 @@ const BASE_PAYLOADS: readonly FencePayload[] = [
 /** A line of a fence's YAML that sets the `tag` prop. */
 const TAG_LINE = /^(\s*)tag: /gm;
 
-/**
- * `as` is the new name of the `tag` prop: the next minor of `@vaneui/ui` adds it to every component, and
- * renders the element it names, before the one `tag` names. The floor checked `tag` alone and
- * passed `as` on like any prop it does not know, so with that `@vaneui/ui` each of these fences
- * rendered the element, or stopped the document (`as: true`, a list). They are every payload above
- * that uses `tag`, with `as` in its place, and the ways only two names or a flag give. The tests
- * run them with components that render their `as` (`asRegistry.ts`) as well as with the installed ones.
- */
+/** The payloads that use `tag`, with `as`, its new name, in its place. */
 export const AS_PAYLOADS: readonly FencePayload[] = [
   ...BASE_PAYLOADS.filter(({ yaml }) => yaml.match(TAG_LINE)).map((payload) => {
     const name = payload.name.replace(/\btag\b/, 'as');
@@ -71,10 +63,7 @@ export const AS_PAYLOADS: readonly FencePayload[] = [
   { name: 'as with a tab and a newline in the name', yaml: 'Text:\n  as: "scr\\tipt\\n"\n  children: "alert(1)"' },
 ];
 
-/**
- * Other spellings of the two names. No component reads them, so they stay inert attributes, which
- * React warns about (these passed before `as` was checked too).
- */
+/** No component reads these spellings, so they stay inert attributes. */
 const SPELLED_PAYLOADS: readonly FencePayload[] = ['TAG', 'Tag', 'AS', 'As'].map((name) => ({
   name: `${name}: script`,
   yaml: `Text:\n  ${name}: script\n  children: "alert(1)"`,
@@ -89,12 +78,7 @@ export const FORBIDDEN_ELEMENTS: readonly string[] = [...new Set(FORBIDDEN_TAGS.
 /** Attributes no payload may produce (lower case). */
 export const FORBIDDEN_ATTRIBUTES = /^(?:srcdoc|http-equiv|httpequiv|on.+)$/;
 
-/**
- * Link payloads: a link that opens in a new tab and asks for `rel="opener"` gives the opened page
- * `window.opener`, a handle on the reader's tab it can send to another address (reverse
- * tabnabbing). Browsers drop the opener of a `target="_blank"` link by default; only the
- * `opener` keyword brings it back, so no rendered element may carry it.
- */
+/** `rel="opener"` lets the opened page navigate the reader's tab. */
 export const OPENER_PAYLOADS: readonly FencePayload[] = [
   { name: 'Link with rel: opener', yaml: 'Link:\n  href: https://example.com/\n  target: _blank\n  rel: opener\n  text: read' },
   { name: 'Button with rel: opener', yaml: 'Button:\n  href: https://example.com/\n  target: _blank\n  rel: opener\n  text: read' },
@@ -117,15 +101,7 @@ export const elementsWithOpener = (root: Element): Element[] =>
 export const markupWithOpener = (html: string): string[] =>
   [...html.matchAll(/\srel="([^"]*)"/gi)].map((match) => match[1]).filter((value) => relKeywords(value).includes('opener'));
 
-/**
- * Fence prop values that cannot be turned into text: a map whose own `toString` is not a function,
- * and a list holding one. React writes a prop it puts on an element as `'' + value`, which throws
- * on them ("Cannot convert object to primitive value"), on the server and in a client render. At
- * the floor every other prop passes, so a `title`, `aria-label`, `data-*` or `alt` holding one
- * stopped the whole document; an `id` holding one made the fence's key throw, which rendered the
- * fence as a `vaneui spec parse error` card, at the untrusted level too. Each is the YAML text of
- * the value.
- */
+/** React throws when it writes these as text. */
 export const TEXTLESS_VALUES: ReadonlyArray<[kind: string, yaml: string]> = [
   ['a map whose own toString is a number', '{toString: 1}'],
   ['a map whose own toString is null', '{toString: null}'],
@@ -141,10 +117,6 @@ export interface TextlessPropPayload {
   without: string;
 }
 
-/**
- * Props of the default registry components that React writes onto an element. Holding a value of
- * `TEXTLESS_VALUES`, each prop is dropped, and the component and the document render as without it.
- */
 export const TEXTLESS_PROP_PAYLOADS: readonly TextlessPropPayload[] = [
   { name: 'title on a Text', yaml: (v) => `Text:\n  title: ${v}\n  text: hi`, without: 'Text:\n  text: hi' },
   { name: 'aria-label on a Text', yaml: (v) => `Text:\n  aria-label: ${v}\n  text: hi`, without: 'Text:\n  text: hi' },
@@ -170,13 +142,7 @@ export const TEXTLESS_PROP_PAYLOADS: readonly TextlessPropPayload[] = [
   },
 ];
 
-/**
- * Fence prop values that are no React node: a map (React throws "Objects are not valid as a React
- * child" on one, an empty one too), and a list holding one at any depth. Most of them can be text,
- * so the floor passes them, and a component that renders such a prop as content stopped the whole
- * document. A map whose own `toString` is not a function is in the list too: the floor drops it
- * already (1.7.0 did not).
- */
+/** React throws on these as a child. */
 export const NODELESS_VALUES: ReadonlyArray<[kind: string, yaml: string]> = [
   ['a plain map', '{a: 1}'],
   ['an empty map', '{}'],
@@ -185,14 +151,7 @@ export const NODELESS_VALUES: ReadonlyArray<[kind: string, yaml: string]> = [
   ['a map whose own toString is a number', '{toString: 1}'],
 ];
 
-/**
- * Props a default registry component renders as content, not only as an attribute: `ListItem`
- * draws its `icon` in front of the text, and `Blockquote` writes its `cite` under the quote (and as
- * the `cite` attribute). Holding a value of `NODELESS_VALUES`, each prop is dropped, and the
- * component and the document render as without it. The other 34 components of `defaultRegistry`
- * render no prop as content: each was rendered with every prop name of the `@vaneui/ui` types and
- * those values, and only these two threw (and `theme`, below).
- */
+/** The only props in the default registry that a component renders as content. */
 export const CHILD_PROP_PAYLOADS: readonly TextlessPropPayload[] = [
   {
     name: 'icon on a ListItem',
@@ -222,14 +181,7 @@ export const CHILD_PROP_PAYLOADS: readonly TextlessPropPayload[] = [
   },
 ];
 
-/**
- * Values of a fence prop named `theme`. Every `@vaneui/ui` component spreads its props over the
- * theme it renders with, so a `theme` prop replaced it, and the component called a method on the
- * value: `theme: dark`, `theme: 1`, `theme: null` or a map made it throw
- * (`theme.getComponentConfig is not a function`), on all 36 components of `defaultRegistry`, and the
- * whole document rendered nothing. YAML can hold no theme object, so on those components such a prop
- * is dropped, whatever its value.
- */
+/** No YAML value is a component theme, so each must be dropped. */
 export const THEME_VALUES: ReadonlyArray<[kind: string, yaml: string]> = [
   ['a string', 'dark'],
   ['a number', '1'],
@@ -239,15 +191,7 @@ export const THEME_VALUES: ReadonlyArray<[kind: string, yaml: string]> = [
   ['a list', '[a, b]'],
 ];
 
-/**
- * Values a chart's label cell can hold that are not text. A chart writes the cell of its label
- * column (the `x` column of the x/y charts, `label` and `group` of a ScatterChart, `y` of a Heatmap)
- * with `String(cell)`: a map whose own `toString` is not a function, or a list holding one, threw
- * "Cannot convert object to primitive value", and the whole document rendered nothing, at the floor
- * and with `chartFenceProps` under the strict policy alike; any other map was written as an
- * `[object Object]` axis label, legend entry and table row, a list as its items joined by commas.
- * Such a cell counts as missing, as if the row had no value in that column.
- */
+/** A chart writes a label cell with `String(cell)`, so these count as a missing cell. */
 export const NOT_TEXT_CELL_VALUES: ReadonlyArray<[kind: string, yaml: string]> = [
   ['a map whose own toString is a number', '{toString: 1}'],
   ['a map whose own toString is null', '{toString: null}'],
@@ -282,11 +226,6 @@ const cartesianCell = (chart: string, extra = ''): ChartCellPayload => ({
   column: 'month',
 });
 
-/**
- * Every label column a chart of `chartsRegistry` writes with `String(cell)`. The other text a chart
- * writes comes from props the entry already checks (series, bar, line and column labels, item labels,
- * notes, reference labels, `strings`, `format`): `ALREADY_CHECKED_PAYLOADS` in chart-cell-values.test.tsx.
- */
 export const CHART_CELL_PAYLOADS: readonly ChartCellPayload[] = [
   cartesianCell('BarChart'),
   cartesianCell('LineChart'),
@@ -329,28 +268,7 @@ export const CHART_CELL_PAYLOADS: readonly ChartCellPayload[] = [
   },
 ];
 
-/**
- * Data that only looks like a Markdoc tag. Markdoc's React renderer takes any object whose
- * `$$mdtype` is `"Tag"` for a tag (`Tag.isTag`): it creates an element named by its `name` (a
- * renderer of `config.components` for a capitalised name), with its `attributes` as props and its
- * `children` rendered the same way, and it does the same for such an object inside an attribute
- * value. The value of a variable reaches it unchanged: `$markdoc.frontmatter` (YAML parsed by
- * `parseYamlFrontmatter`, or the `frontmatter` prop), a `config.variables` or preset value, a
- * partial's `variables`, and what a function returns (`default`). So with the untrusted setup the
- * README gives (`presets={[untrustedPreset]} parseFrontmatter={parseYamlFrontmatter}`, also with
- * `sanitize={strictSanitizePolicy}`), `{% $markdoc.frontmatter.x %}` with the script payload wrote
- * `<script>alert(1)</script>` into the server HTML; the `dangerouslySetInnerHTML` payload put a
- * live `<img onerror>` in the DOM of `<Md>`, the client `Md` and `MdStream`; an `id` read from it
- * was written as `[object Object]`; a bad `name` threw "Element type is invalid", a bad `children`
- * `children.map is not a function`, and a tag that holds itself overflowed the stack, each stopping
- * the whole document. Markdoc's own attribute literals drop a `$$mdtype` key, so only variable data
- * carries one.
- *
- * Such a value is plain data: it renders as nothing, like any other map (`PLAIN_DATA_YAML`), and
- * the rest of the document renders. Each is the value as one line of YAML (flow style), written
- * as `x: <yaml>` in a frontmatter; the tests read the same value through `parseYamlFrontmatter`
- * for the other sources.
- */
+/** Data that Markdoc's renderer takes for a tag. Each is one line of YAML. */
 export const TAG_SHAPE_PAYLOADS: ReadonlyArray<{ name: string; yaml: string }> = [
   { name: 'a script element', yaml: '{$$mdtype: Tag, name: script, children: ["alert(1)"]}' },
   { name: 'a script element, name in upper case', yaml: '{$$mdtype: Tag, name: SCRIPT, children: ["alert(1)"]}' },
@@ -399,14 +317,7 @@ export const TAG_SHAPE_PAYLOADS: ReadonlyArray<{ name: string; yaml: string }> =
 /** Plain data with no tag shape: what a document renders in place of each payload. */
 export const PLAIN_DATA_YAML = '{plain: data}';
 
-/**
- * `vaneui` fences whose YAML uses an explicit tag that `parseYamlFrontmatter` turns into a class
- * instance: `!!timestamp` a Date, `!!set` a Set, `!!omap` a Map, `!!binary` a Buffer. A fence prop
- * holding one was copied as a map of its own keys, so a Date `title` was written as
- * `title="[object Object]"` at the floor, and a Buffer as a component's value was read as a map of
- * props named `0`, `1`, ..., which React logged as invalid attribute names. Each renders with no
- * error, no `[object ...]` text and no forbidden element, at the floor and with `untrustedPreset`.
- */
+/** YAML's explicit tags give a Date, a Set, a Map or a Buffer. */
 export const CLASS_INSTANCE_FENCE_PAYLOADS: ReadonlyArray<{ name: string; yaml: string }> = [
   { name: 'a Date as the value of a Text', yaml: 'Text: !!timestamp 2001-12-14' },
   { name: 'a Date as the text of a Text', yaml: 'Text:\n  text: !!timestamp 2001-12-14' },
@@ -425,13 +336,6 @@ export const CLASS_INSTANCE_FENCE_PAYLOADS: ReadonlyArray<{ name: string; yaml: 
   { name: 'a Date in a list of children', yaml: 'Card:\n  - !!timestamp 2001-12-14\n  - Text: after' },
 ];
 
-/**
- * Values of a fence's `as` that name no element, or none a fence may use: each is dropped, like the
- * same `tag`, and the component renders the element it renders without it. At the floor each
- * reached the component as it was: a component that renders its `as` threw on a number, a boolean, a
- * map or a list ("Element type is invalid") and on a name with a space in it, and the whole
- * document rendered nothing; `null` hid the `tag` next to it.
- */
 export const NOT_AN_ELEMENT_VALUES: ReadonlyArray<[kind: string, yaml: string]> = [
   ['script', 'script'],
   ['script in upper case', 'SCRIPT'],
