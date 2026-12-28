@@ -1,4 +1,4 @@
-// Writes a `.d.mts` and a `.d.cts` next to every `.d.ts`: `node16` and `nodenext` resolve only those.
+// Writes a `.d.mts` and a `.d.cts` next to every `.d.ts`, which would type the package as an ES module only.
 import fs from "node:fs";
 import path from "node:path";
 

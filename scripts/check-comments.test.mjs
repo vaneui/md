@@ -24,7 +24,7 @@ const allowed = [
   ['a licence notice', 'a.js', '/*!\n * Licence.\n * Notice.\n */\nf();'],
   ['text that only looks like a comment', 'a.tsx', `const a = \`\n// one\n// two\n\`;\nconst b = /\\/\\*/;\nconst c = <p>\n// one\n// two\n</p>;`],
   ['a CSS comment of one line, and markers in a CSS string', 'a.css', `/* ${full} */\na { content: "/*"; }\nb { content: "*/"; }`],
-  ['a shell line under a YAML comment, and # in a YAML string', 'a.yml', `run: |\n  # One.\n  echo "# two"\na: "b # ${full}"\n`],
+  ['a shell line under a YAML comment, and # in a YAML string', 'a.yml', `run: |\n  # One.\n  echo "# two"\na: "\\"b\\" # ${full}"\n`],
   ['Windows line endings', 'a.ts', `// ${full}\r\nconst a = 1;\r\n\r\n// Two.\r\n`],
 ];
 
@@ -47,6 +47,8 @@ const refused = [
   ['a directive with a text under it', 'a.ts', '/**\n * @jest-environment node\n *\n * One.\n */\nf();', 1],
   ['a text that starts with the name of a tool', 'a.ts', `// eslint ${full}\n\n// webpack ${full}\nf();`, 1],
   ['a comment at the end of a file', 'a.mjs', 'f();\n// One.\n// Two.\n', 2],
+  ['a JSDoc at the end of a file', 'a.mjs', 'f();\n/**\n * One.\n * Two.\n */\n', 2],
+  ['two lines above a type at the end of a file', 'a.mjs', 'f();\n// One.\n// Two.\n/** @typedef {string} A */\n', 2],
   ['two lines in CSS', 'a.css', 'a {\n  /* One.\n     Two. */\n}', 2],
   ['two CSS comments under each other', 'a.css', 'a {\n  /* One. */\n  /* Two. */\n}', 2],
   ['two lines in YAML', 'a.yml', 'a: 1\n# One.\n# Two.\nb: 2\n', 2],
@@ -65,7 +67,7 @@ test('the command names the long comments and fails', (t) => {
   /** @param {string[]} args */
   const run = (...args) => spawnSync(process.execPath, [script, ...args], { cwd: dir, encoding: 'utf8' });
 
-  writeFileSync(join(dir, 'é.ts'), '// One.\n// Two.\nf();\n');
+  writeFileSync(join(dir, 'é.ts'), '\uFEFF// One.\n// Two.\nf();\n');
   assert.match(run().stdout, /not a git checkout/);
   assert.equal(run('é.ts').status, 1);
   assert.match(run('é.ts').stderr, /^é\.ts:1 {2}One\.\n\n1 long comment\(s\)/);

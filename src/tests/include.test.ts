@@ -93,7 +93,7 @@ function markdocFences(source: string): Array<[string, string]> {
     .map((token) => [token.info ?? '', token.content ?? '']);
 }
 
-/** The lines the resolver expanded, next to the ones Markdoc reads as text. Both must be the same. */
+/** The tag lines the resolver expanded, next to the ones Markdoc does not read as text. Both must be the same. */
 function expandedTagLines(lines: readonly string[]) {
   const source = lines.map((line, i) => line.replace('TAG', `{% include "t${i}.md" %}`)).join('\n');
   const output = resolveIncludes(source, {

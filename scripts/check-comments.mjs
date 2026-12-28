@@ -28,7 +28,8 @@ function commentsInCode(file, text) {
     if (ts.isJSDoc(node) || ts.isJsxText(node)) return;
     const children = node.getChildren(source);
     children.forEach(visit);
-    if (children.length > 0) return;
+    const isEnd = node.kind === ts.SyntaxKind.EndOfFileToken;
+    if (children.length > 0 && !isEnd) return;
     const onSameLine = ts.getTrailingCommentRanges(text, node.pos) ?? [];
     const onLinesBefore = ts.getLeadingCommentRanges(text, node.pos) ?? [];
     for (const { pos, end } of [...onSameLine, ...onLinesBefore]) found.set(pos, { start: pos, end });
@@ -52,7 +53,7 @@ function commentsIn(file, text) {
   }
   if (/\.html$/.test(file)) return matches(/<!--[^]*?-->/g);
   if (/\.ya?ml$/.test(file)) {
-    const stringsAndComments = /"[^"\n]*"|'[^'\n]*'|(?<!\S)#.*/g;
+    const stringsAndComments = /"(\\.|[^"\\\n])*"|'[^'\n]*'|(?<!\S)#.*/g;
     return matches(stringsAndComments).filter(({ start }) => text[start] === '#');
   }
   return commentsInCode(file, text);
@@ -144,7 +145,7 @@ function main() {
   const found = files
     .filter((file) => CHECKED.test(file) && existsSync(file))
     .flatMap((file) =>
-      longComments(file, readFileSync(file, 'utf8')).map(({ line, words }) => `${file}:${line}  ${words}`),
+      longComments(file, readFileSync(file, 'utf8').replace(/^\uFEFF/, '')).map(({ line, words }) => `${file}:${line}  ${words}`),
     );
   if (found.length === 0) return;
   console.error(found.join('\n'));
