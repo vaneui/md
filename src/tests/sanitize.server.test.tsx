@@ -20,8 +20,7 @@ import {
   TAG_SHAPE_PAYLOADS,
 } from './fencePayloads';
 
-// What a fence may produce in server-rendered HTML, where a <script> or an
-// <iframe srcdoc> in the markup runs as soon as the browser parses it.
+// In server HTML a <script> or an <iframe srcdoc> runs as soon as the browser parses it.
 
 const LEVELS = [
   ['floor (no policy)', undefined],
@@ -63,10 +62,7 @@ describe.each(LEVELS)('vaneui fence payloads, server-rendered HTML, %s', (_level
   });
 });
 
-// `as` is the new name of `tag` in the next minor of `@vaneui/ui`, and wins over it: a fence with
-// `as: script` wrote `<script>` into the server HTML of components that render their `as`
-// (`asRegistry`), since the floor checked `tag` alone. The installed `@vaneui/ui` writes a passed
-// `as` as an attribute, so there a dropped one leaves none.
+// The installed `@vaneui/ui` does not render `as`, so these components do.
 
 describe.each(LEVELS)('vaneui fence payloads on components that render their `as`, server-rendered HTML, %s', (_level, presets) => {
   const props = { parseFrontmatter: parseYamlFrontmatter, components: asRegistry, presets: presets as any };
@@ -164,10 +160,6 @@ describe.each(LEVELS)('URL props in a vaneui fence, server-rendered HTML, %s', (
     expect(out).not.toMatch(/script:|data:/i);
   });
 });
-
-// Data that only looks like a Markdoc tag (`TAG_SHAPE_PAYLOADS`), read from the frontmatter with the
-// README's untrusted setup: Markdoc's renderer made an element of it, so the script payload wrote
-// `<script>alert(1)</script>` into the server HTML. It renders as nothing, like plain data.
 
 describe.each([
   ...LEVELS,

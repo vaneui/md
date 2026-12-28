@@ -7,11 +7,7 @@ const exportsMap: Record<string, unknown> = JSON.parse(
 ).exports;
 
 describe('package exports map', () => {
-  // TypeScript 6 reports `import "@vaneui/md/styles"` as an error when the import resolves to no
-  // declaration, so the stylesheet entry carries a `types` target for both module systems. The
-  // top-level `default` is the target Tailwind reads: its resolver looks up
-  // `@import "@vaneui/md/styles"` under the `style` condition alone, and without a `default` the
-  // import fails ("./styles" is not exported under the condition "style").
+  // TypeScript 6 needs the declaration, and Tailwind resolves the import through `default`.
   it('gives the stylesheet entry a declaration and a default target', () => {
     const css = './dist/styles/index.css';
     expect(exportsMap['./styles']).toEqual({

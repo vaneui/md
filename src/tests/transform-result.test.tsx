@@ -14,19 +14,7 @@ import { TAG_SHAPE_PAYLOADS } from './fencePayloads';
 import { runWithTimeout } from './runWithTimeout';
 import { FORBIDDEN_SELECTOR, expectInert, failOnConsoleError, normalize, sameDom } from './variableSites';
 
-// What a `transform` hook returns is rendered as it is. A hook that returns a copy of the tree made
-// with JSON (`JSON.parse(JSON.stringify(tree))`) or with `structuredClone` returns plain objects in
-// place of Markdoc's tags: `{$$mdtype: "Tag", name, attributes, children}`, which is what data shaped
-// like a tag looks like too. 1.7.0 rendered such a copy as tags (and so rendered data shaped like a
-// tag); since tag shapes are made inert, the copy's root became an empty map, and React threw
-// "Objects are not valid as a React child (found: object with keys {})": the whole document rendered
-// nothing, under `<Md>`, the client `Md` and `MdStream`, in client and server markup. A hook that
-// returns `{}`, or a spread copy of the root tag, threw the same.
-//
-// The document never throws: whatever the hook returns renders, as nothing, as text, or as an error
-// card naming the cause (not pinned). The copy's plain objects stay data, never tags: data shaped
-// like a tag that a hook adds to the copy renders no forbidden element or attribute. A hook that
-// builds real tags again from the copy (`new Markdoc.Tag(...)`) renders the document as before.
+// A copied tree holds plain objects instead of tags, on which React threw.
 
 /** A document with most of the nodes Markdown has, ending in "The end.". */
 const DOCUMENT = [
@@ -42,11 +30,7 @@ const DOCUMENT = [
 /** The tree as JSON gives it back: plain objects in place of tags. */
 const jsonCopy = (tree: RenderableTreeNode): RenderableTreeNode => JSON.parse(JSON.stringify(tree));
 
-/**
- * The tree as `structuredClone` gives it back in a browser: lists and plain objects of each object's
- * own keys, class instances (a Markdoc tag) included. jsdom has no `structuredClone`, so the copy is
- * made here the way it does it.
- */
+/** jsdom has no `structuredClone`. */
 const structuredCopy = (value: unknown): unknown => {
   if (typeof value !== 'object' || value === null) return value;
   if (Array.isArray(value)) return value.map(structuredCopy);
@@ -98,7 +82,6 @@ const LEVELS: Array<[name: string, props: Partial<MdProps>]> = [
   ['untrustedPreset', { presets: [untrustedPreset] }],
 ];
 
-/** Renders `element` in a client render and as server markup: nothing throws, nothing forbidden shows. Returns both markups. */
 const renders = (element: React.ReactElement): { client: string; server: string } =>
   runWithTimeout(() => {
     const { container, unmount } = render(element);

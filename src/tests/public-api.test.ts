@@ -4,12 +4,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import ts from 'typescript';
 
-// What each entry of package.json `exports` offers is the package's public API: once a version is
-// on npm, taking a name away again is a breaking change. So every name an entry exports is listed
-// here, and a new one is added on purpose, with its line in the README's Exports and an entry in
-// the CHANGELOG. Helpers that only the package itself uses (`specError`, which MdStream asks
-// whether a streaming fence renders, and the fence check of the chart entries) live in modules no
-// entry re-exports, and the build ships no declaration file for them.
+// Removing a name that is on npm is a breaking change, so a new one is added here on purpose.
 
 const root = path.resolve(__dirname, '../..');
 const dist = path.join(root, 'dist');
@@ -146,8 +141,7 @@ describe('the public entries of package.json', () => {
   });
 });
 
-// `dist` exists only after `npm run build` (the publish workflows build before they test). A
-// build older than the sources would answer for other code, so these checks wait for a new one.
+// A build older than the sources would answer for other code.
 const builtFiles = (dir: string): string[] =>
   fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true }).map((f) => path.join(dir, String(f))).filter((f) => fs.statSync(f).isFile()) : [];
 const sourceFiles = [
@@ -179,8 +173,7 @@ function declarationImports(file: string): string[] {
 
 describe('the built package (after npm run build)', () => {
   withBuild('ships a declaration file only where the declaration of a public entry reaches it', () => {
-    // The entries' `.d.mts` and `.d.cts`, and the `.d.ts` each of them is written from (kept for
-    // the top-level `types` field and for resolvers that read plain `.d.ts`).
+    // The `.d.ts` files stay for resolvers that read no `.d.mts`.
     const roots = [
       packageJson.types,
       ...Object.values(packageJson.exports).flatMap((target) => [target.import.types, target.require.types]),
@@ -192,9 +185,7 @@ describe('the built package (after npm run build)', () => {
       declarationImports(file).forEach(visit);
     };
     roots.filter((file) => fs.existsSync(file)).forEach(visit);
-    // `fenceCheck.d.ts` declared the fence check that only the package itself uses, and
-    // `tags.d.ts` and `tokenizer.d.ts` the parser's internals: no public declaration imports
-    // them, so they only widened what the package seems to offer.
+    // A declaration no entry reaches makes the package look as if it offered more.
     const unreached = distFiles.filter((file) => DECLARATION.test(file) && !reached.has(file));
     expect(unreached.map((file) => path.relative(dist, file).replace(/\\/g, '/')).sort()).toEqual([]);
   });

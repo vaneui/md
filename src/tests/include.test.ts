@@ -13,10 +13,6 @@ import {
 import { isInside, resolveIncludePath } from '../include-paths';
 import { importGraph } from './importGraph';
 
-// ---------------------------------------------------------------------------
-// In-memory file system helpers
-// ---------------------------------------------------------------------------
-
 const VROOT = path.resolve(path.sep, 'virtual-docs');
 
 /** Absolute path for a root-relative virtual path written with `/`. */
@@ -75,16 +71,9 @@ function timed(fn: () => unknown): number {
   return Date.now() - start;
 }
 
-// ---------------------------------------------------------------------------
-// Markdoc as the reference
-// ---------------------------------------------------------------------------
-
 const markdocTokenizer = new Markdoc.Tokenizer();
 
-/**
- * Indexes of the lines Markdoc reads as fenced code (fence lines included) or
- * as frontmatter: lines where a tag is only text.
- */
+/** Lines where a tag is only text: fenced code and frontmatter. */
 function markdocVerbatimLines(source: string): Set<number> {
   const lines = new Set<number>();
   for (const token of markdocTokenizer.tokenize(source)) {
@@ -104,12 +93,7 @@ function markdocFences(source: string): Array<[string, string]> {
     .map((token) => [token.info ?? '', token.content ?? '']);
 }
 
-/**
- * Number each `TAG` in `lines` as `{% include "t<line>.md" %}`, expand the
- * result with every `t<n>.md` reading `<<n>>`, and return the indexes of the
- * tag lines that were expanded, along with those Markdoc reads outside fenced
- * code and frontmatter. The two should always be the same.
- */
+/** The tag lines the resolver expanded, next to the ones Markdoc does not read as text. Both must be the same. */
 function expandedTagLines(lines: readonly string[]) {
   const source = lines.map((line, i) => line.replace('TAG', `{% include "t${i}.md" %}`)).join('\n');
   const output = resolveIncludes(source, {
@@ -140,16 +124,8 @@ function seededRandom(seed: number): () => number {
 
 const pick = <T>(random: () => number, items: readonly T[]): T => items[Math.floor(random() * items.length)];
 
-/**
- * A tab after two `>` markers: markdown-it measures it from the enclosing
- * blockquote instead of the line start, and the resolver does not copy that
- * (see include-blocks.ts), so the generated documents leave such lines out.
- */
+/** The resolver measures this tab differently from markdown-it, on purpose. */
 const hasTabInNestedQuote = (line: string) => />.*>.*\t/.test(line);
-
-// ---------------------------------------------------------------------------
-// Syntax
-// ---------------------------------------------------------------------------
 
 describe('resolveIncludes: tag syntax', () => {
   const files = { 'part.md': 'Included text.' };
@@ -198,10 +174,6 @@ describe('resolveIncludes: tag syntax', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Blockquotes
-// ---------------------------------------------------------------------------
-
 describe('resolveIncludes: blockquotes', () => {
   it('expands a tag in a blockquote and prefixes every included line with the quote marker', () => {
     const files = {
@@ -240,10 +212,6 @@ describe('resolveIncludes: blockquotes', () => {
     expect(out).toBe('> Missing\n>\n> include');
   });
 });
-
-// ---------------------------------------------------------------------------
-// Path resolution
-// ---------------------------------------------------------------------------
 
 describe('resolveIncludes: path resolution', () => {
   it('resolves ./ paths relative to the including file', () => {
@@ -355,10 +323,6 @@ describe('include path helpers', () => {
     });
   });
 });
-
-// ---------------------------------------------------------------------------
-// Content processing
-// ---------------------------------------------------------------------------
 
 describe('resolveIncludes: content processing', () => {
   it('strips the included file frontmatter and keeps the entry frontmatter', () => {
@@ -508,10 +472,6 @@ describe('resolveIncludes: content processing', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Fenced code blocks
-// ---------------------------------------------------------------------------
-
 describe('resolveIncludes: fenced code blocks', () => {
   const files = { 'part.md': 'Included' };
   const tag = '{% include "part.md" %}';
@@ -641,13 +601,8 @@ describe('resolveIncludes: fenced code blocks', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Agreement with Markdoc
-// ---------------------------------------------------------------------------
-
 describe('resolveIncludes: fences as Markdoc reads them', () => {
-  // Each case lists the lines of a page (TAG is an include tag) and the
-  // indexes of the tag lines that are outside fenced code, so expanded.
+  // The numbers are the TAG lines outside fenced code, so expanded.
   it.each<[string, string[], number[]]>([
     ['``` indented 4+ columns is text', ['    ```', 'TAG', '```', 'TAG'], [1]],
     ['``` indented 4+ columns in a list item is text', ['- Item', '', '      ```', '  TAG'], [3]],
@@ -703,8 +658,7 @@ describe('resolveIncludes: fences as Markdoc reads them', () => {
     ];
     const random = seededRandom(20261011);
     for (let run = 0; run < 1000; run++) {
-      // A first line of `---` inside a blockquote or list item is frontmatter
-      // to Markdoc, so start every document with a heading.
+      // Without a heading, Markdoc could read the first `---` as frontmatter.
       const lines = ['# Page'];
       const count = 1 + Math.floor(random() * 12);
       while (lines.length <= count) {
@@ -721,10 +675,6 @@ describe('resolveIncludes: fences as Markdoc reads them', () => {
     }
   });
 });
-
-// ---------------------------------------------------------------------------
-// Tabs
-// ---------------------------------------------------------------------------
 
 describe('resolveIncludes: tabs in fenced code', () => {
   const code = 'func f() {\n\treturn 1\n}\n';
@@ -753,8 +703,7 @@ describe('resolveIncludes: tabs in fenced code', () => {
   });
 
   it('turns a tab into spaces where the fence removes indentation, as Markdoc does', () => {
-    // The list item takes 2 columns of each code line: Markdoc keeps the other
-    // 2 columns of the first tab as spaces, and the tab after two spaces as is.
+    // The item takes 2 columns of each code line, and the rest of the first tab becomes spaces.
     const part = '- ```\n\tcode\n  \tmore\n  ```';
     expect(markdocFences(part)).toEqual([['', '  code\n\tmore\n']]);
     const output = expandVirtual({ 'page.md': '> {% include "part.md" %}', 'part.md': part }, 'page.md');
@@ -804,8 +753,7 @@ describe('resolveIncludes: tabs in fenced code', () => {
       '  code', 'a\tb', '\t', ' \t ', '', '', 'text', '# Title', '{% if $x %}', '- item', '2. item', '    - x', '>',
       '***', '\t```', ' \t```', '  \t```', '    ```', '\t~~~', '-\t```',
     ];
-    // A line that looks like a closing fence but is indented 4+ columns stays
-    // code; tabs in its indentation become spaces, since they decide that.
+    // Indented 4+ columns it stays code, so its tabs become spaces to keep the width.
     const normalize = (fences: Array<[string, string]>) =>
       fences.map(([info, content]) => [info, content.replace(/^[ \t]+(?=(?:`{3,}|~{3,})[ \t]*$)/gm, '')]);
     const random = seededRandom(1011);
@@ -832,8 +780,7 @@ describe('resolveIncludes: tabs in fenced code', () => {
   });
 
   it('keeps a line that looks like a closing fence but is indented 4+ columns as code', () => {
-    // Under the list item's two columns, the tab would be 2 columns wide and the
-    // line would close the fence, so its indentation is written as spaces.
+    // Under the item the tab would shrink to 2 columns, and the line would close the fence.
     const part = '```\n \t```\ncode\n```';
     expect(markdocFences(part)).toEqual([['', ' \t```\ncode\n']]);
     const output = expandVirtual({ 'page.md': '- Item\n\n  {% include "part.md" %}', 'part.md': part }, 'page.md');
@@ -842,8 +789,7 @@ describe('resolveIncludes: tabs in fenced code', () => {
   });
 
   it('closes a fence opened after a > without a space inside the same list item', () => {
-    // The space after `>` on the code line is part of the marker, so the code
-    // is 2 columns into the item. The added closing fence needs that space too.
+    // The space after `>` belongs to the marker, and the added closing fence needs it too.
     const part = '>- ```js\n>   code';
     expect(markdocFences(part + '\n')).toEqual([['js', 'code\n']]);
     const output = expandVirtual({ 'page.md': '> {% include "part.md" %}\n\nAfter', 'part.md': part }, 'page.md');
@@ -851,10 +797,6 @@ describe('resolveIncludes: tabs in fenced code', () => {
     expect(markdocFences(output)).toEqual([['js', 'code\n']]);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Pathological input
-// ---------------------------------------------------------------------------
 
 describe('resolveIncludes: pathological lines', () => {
   const n = 100_000;
@@ -896,10 +838,6 @@ describe('resolveIncludes: pathological lines', () => {
     expect(timed(() => resolveIncludes(listed, options))).toBeLessThan(1000);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Limits and caching
-// ---------------------------------------------------------------------------
 
 describe('resolveIncludes: maxIncludes and the read cache', () => {
   /** `fan` includes of the next level per file, `depth` levels deep. */
@@ -1100,10 +1038,6 @@ describe('resolveIncludes: maxOutputLength', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Extensions
-// ---------------------------------------------------------------------------
-
 describe('resolveIncludes: extensions', () => {
   it.each([['/.env'], ['.env'], ['notes.txt'], ['config.json'], ['README'], ['page.md.bak']])(
     'rejects %j by default without reading it',
@@ -1147,10 +1081,6 @@ describe('resolveIncludes: extensions', () => {
     expect(expandVirtual(files, 'page.md', { extensions: false })).toBe('A=1\nMIT');
   });
 });
-
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
 
 describe('resolveIncludes: errors', () => {
   it('reports a missing file with target, file, from, line and chain', () => {
@@ -1379,10 +1309,6 @@ describe('resolveIncludes: option validation', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Callbacks
-// ---------------------------------------------------------------------------
-
 describe('resolveIncludes: onError and onInclude', () => {
   it('replaces the tag line with the onError result and keeps going', () => {
     const files = {
@@ -1474,10 +1400,6 @@ describe('resolveIncludes: onError and onInclude', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// IncludeError
-// ---------------------------------------------------------------------------
-
 describe('IncludeError', () => {
   const brand = Symbol.for('@vaneui/md/IncludeError');
 
@@ -1546,10 +1468,6 @@ describe('IncludeError', () => {
     expect(new IncludeError('m', details) instanceof Sub).toBe(false);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Real file system
-// ---------------------------------------------------------------------------
 
 /** What the test machine's file system supports, probed once before the tests are declared. */
 function probeFileSystem() {
@@ -1869,10 +1787,6 @@ describe('resolveIncludes: real file system', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Async parity
-// ---------------------------------------------------------------------------
-
 describe('resolveIncludesAsync', () => {
   const files = {
     'page.md': '---\ntitle: Page\n---\n\n- Item\n  {% include "parts/a.md" %}\n\n```\n{% include "x.md" %}\n```\n',
@@ -1969,10 +1883,6 @@ describe('resolveIncludesAsync', () => {
     ).rejects.toThrow('resolveIncludesAsync: options.onError must return a string');
   });
 });
-
-// ---------------------------------------------------------------------------
-// Entry boundaries
-// ---------------------------------------------------------------------------
 
 describe('browser entries', () => {
   const srcDir = path.resolve(__dirname, '..');

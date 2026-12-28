@@ -1,31 +1,4 @@
-/**
- * Block structure for `@vaneui/md/include`: which lines of a Markdown file are
- * fenced code, read the way Markdoc reads them (markdown-it, with indented
- * code blocks and setext headings turned off). Internal: nothing here is
- * exported from a package entry.
- *
- * `BlockScanner` follows the container rules line by line: it keeps the open
- * blockquotes and list items, continues them on each line, lets a paragraph
- * continue lazily, and closes what a line does not continue. Where
- * markdown-it departs from CommonMark (a blockquote continues at a `>`
- * indented any amount; which blocks end a lazy paragraph line), it follows
- * markdown-it. That is enough to know where each fence opens and ends,
- * including a fence that ends because its list item or blockquote ended. It
- * builds no document.
- *
- * Known differences from Markdoc, all in input that docs do not contain:
- * - tables, link reference definitions and Markdoc tags spanning several
- *   lines read as paragraph text;
- * - a tab after a second `>` on a line is measured from the line start, where
- *   markdown-it measures it from the enclosing blockquote's content;
- * - a document starting with a blockquote or list item whose first line is
- *   `---` is frontmatter to Markdoc up to the next `---` line in it;
- * - containers nested deeper than 100 levels read as text (Markdoc drops such
- *   content).
- *
- * Every loop here advances through the line or through the container stack,
- * whose depth is capped, so a scan is linear in the length of the input.
- */
+/** Finds fenced code line by line, as Markdoc reads it. The README says where the two differ. */
 
 const TAB_STOP = 4;
 
@@ -45,11 +18,7 @@ interface Container {
 export interface OpenFence {
   char: string;
   length: number;
-  /**
-   * Columns from the start of the innermost blockquote's content (the line
-   * start outside blockquotes) to the fence characters. Code lines lose up to
-   * this much indentation.
-   */
+  /** Columns before the fence, from the innermost blockquote's content. Code lines lose up to this many. */
   indent: number;
   /** Text that puts a closing fence in the same containers, e.g. "  " in a list item. */
   closePrefix: string;
@@ -64,10 +33,7 @@ function advance(column: number, char: string): number {
   return char === "\t" ? column + TAB_STOP - (column % TAB_STOP) : column + 1;
 }
 
-/**
- * `text.slice(0, end)` with its tabs replaced by spaces, counting columns from
- * the start of `text`.
- */
+/** `text.slice(0, end)` with its tabs replaced by spaces, counted in columns. */
 export function expandTabs(text: string, end: number): string {
   const head = text.slice(0, end);
   if (head.indexOf("\t") === -1) return head;
@@ -120,11 +86,7 @@ function isHeading(text: string, index: number): boolean {
   return end > index && end - index <= 6 && (end === text.length || isSpaceOrTab(text[end]));
 }
 
-/**
- * A Markdoc tag alone on its line from `index`, such as `{% if $x %}`: the
- * first `%}` outside a quoted string ends the line. A variable (`{% $x %}`) is
- * inline content, not a tag line.
- */
+/** A Markdoc tag alone on its line. A variable (`{% $x %}`) is inline content, not a tag line. */
 function isTagLine(text: string, index: number): boolean {
   if (!text.startsWith("{%", index)) return false;
   let quoted = false;
@@ -145,11 +107,7 @@ function isTagLine(text: string, index: number): boolean {
   return text.slice(index + 2, end).trim()[0] !== "$";
 }
 
-/**
- * A list marker at `index` (`-`, `*`, `+`, or 1 to 9 digits and `.` or `)`),
- * followed by a space, a tab or the end of the line. `interrupts` is whether
- * it may start a list in the middle of a paragraph: a bullet, or the number 1.
- */
+/** `interrupts`: only a bullet or the number 1 may start a list in the middle of a paragraph. */
 function listMarkerAt(text: string, index: number): { end: number; interrupts: boolean } | null {
   const char = text[index];
   let end: number;
@@ -167,12 +125,7 @@ function listMarkerAt(text: string, index: number): { end: number; interrupts: b
   return { end, interrupts };
 }
 
-/**
- * `text` up to `index` with its blockquote markers kept and everything else
- * (list markers, indentation, tabs) turned into spaces of the same width. A
- * `>` that had no space after it gets one, since a space there would
- * otherwise be read as part of the marker.
- */
+/** `text` up to `index` as spaces, but for its `>` markers, so a closing fence can follow it. */
 function closePrefixOf(text: string, index: number): string {
   let prefix = "";
   let column = 0;
@@ -186,11 +139,7 @@ function closePrefixOf(text: string, index: number): string {
   return prefix;
 }
 
-/**
- * Reads a file one line at a time. After `scan(line)`, `inFence` says whether
- * that line was fenced code (a code line or the closing fence), and `fence` is
- * the fence still open, if any.
- */
+/** Reads a file one line at a time. `inFence` tells whether the last line was fenced code. */
 export class BlockScanner {
   fence: OpenFence | null = null;
   inFence = false;
@@ -207,14 +156,11 @@ export class BlockScanner {
   private column = 0;
   /** Column where `text[pos]` starts. */
   private charColumn = 0;
-  /**
-   * Where the innermost matched blockquote's content starts (the line start
-   * outside blockquotes): its column, the index of the character there, and
-   * that character's own column, which is smaller when the space after `>`
-   * was taken from a tab.
-   */
+  /** Column where the innermost matched blockquote's content starts. */
   private quoteStart = 0;
+  /** Index of the character there. */
   private quoteIndex = 0;
+  /** That character's own column: smaller than `quoteStart` when `>` took its space from a tab. */
   private quoteCharColumn = 0;
   // The whitespace run around `pos`: `wsFrom` to `wsEnd`, which starts at column `wsColumn`.
   private wsFrom = -1;
@@ -224,12 +170,7 @@ export class BlockScanner {
   private breakChar = "";
   private breakFail = 0;
 
-  /**
-   * Scan the next line. Returns the index where the line's own text starts:
-   * before it are container markers and indentation (inside fenced code, only
-   * the indentation the fence removes from its code lines), whose tabs can be
-   * expanded without changing what the line means.
-   */
+  /** Returns where the line's own text starts: tabs before it can be expanded without changing its meaning. */
   scan(text: string): number {
     this.text = text;
     this.pos = this.column = this.charColumn = 0;
@@ -258,15 +199,13 @@ export class BlockScanner {
     }
     const allMatched = matched === containers.length;
 
-    // 2. A line inside every container of an open fence is code or closes it.
-    // Any other line ends the fence: code has no lazy continuation lines.
+    // 2. A line outside a container of an open fence ends the fence: code has no lazy continuation lines.
     if (this.fence) {
       if (allMatched) {
         this.inFence = true;
         this.whitespace();
         if (closesFence(text, this.wsEnd, this.fence)) {
-          // A closing fence indented 4+ columns is code. Its indentation is
-          // what keeps it code, so its tabs count as indentation too.
+          // Indented 4+ columns, a closing fence is code, so its tabs count as indentation.
           if (this.wsColumn - this.column < 4) this.fence = null;
           return this.wsEnd;
         }
@@ -343,15 +282,7 @@ export class BlockScanner {
     return index;
   }
 
-  /**
-   * Whether the rest of the line ends the containers from `first` on, which it
-   * does not continue, instead of continuing their paragraph lazily: it is
-   * blank, or starts a block. As in markdown-it, the first of those
-   * containers that is a blockquote decides (the paragraph, with none), and
-   * may disregard a block that is indented 4+ columns: any block when that
-   * blockquote comes first, a list when one list item comes before it. Every
-   * further blockquote decides again, disregarding nothing.
-   */
+  /** As in markdown-it, the first blockquote from `first` on decides: does this line end the lazy paragraph? */
   private endsLazyParagraph(first: number): boolean {
     this.whitespace();
     const text = this.text;
@@ -360,6 +291,7 @@ export class BlockScanner {
     const containers = this.containers;
     let decider = first;
     while (decider < containers.length && !containers[decider].quote) decider++;
+    // It disregards a block indented 4+ columns, unless a further blockquote decides again.
     let again = false;
     for (let i = decider + 1; i < containers.length && !again; i++) again = containers[i].quote;
     const indented = !again && this.wsColumn - this.column >= 4;
@@ -369,15 +301,12 @@ export class BlockScanner {
       fenceAt(text, index) !== null ||
       isThematicBreak(text, index) ||
       isHeading(text, index) ||
+      // After one list item it disregards only an indented list.
       (!(indented && decider - first === 1) && listMarkerAt(text, index) !== null)
     );
   }
 
-  /**
-   * `isThematicBreak` for list markers opened one after another on a line
-   * (`- - - x`): a scan that fails remembers where, so the markers after it do
-   * not scan the rest of the line again.
-   */
+  /** Remembers a failed scan, so the markers after it on `- - - x` do not scan the line again. */
   private isBreakAfterMarkers(index: number): boolean {
     const text = this.text;
     const char = text[index];
@@ -434,14 +363,7 @@ export class BlockScanner {
     this.quoteCharColumn = this.charColumn;
   }
 
-  /**
-   * Where a code line's text starts. Like markdown-it, start from the
-   * innermost blockquote's content and take up to the fence's `indent`
-   * columns of indentation, which includes any list item markers' widths. A
-   * tab that reaches past that point is indentation too: the code keeps the
-   * columns it reaches past as spaces. With nothing to take, a tab that gave
-   * the space after `>` stays in the code.
-   */
+  /** A tab that reaches past the fence's indentation leaves the columns it reaches past as spaces. */
   private codeStart(indent: number): number {
     const text = this.text;
     let index = this.quoteIndex;

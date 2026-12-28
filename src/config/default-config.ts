@@ -91,8 +91,7 @@ export const defaultNodesConfig: MdNodesConfig = {
       href: { type: String, required: true },
       title: { type: String },
     },
-    // Renders like `render` and marks the link text, so a partial used inside
-    // it cannot nest a second link.
+    // Marks the link text, so a partial inside it cannot nest a second link.
     transform: transformLink,
   },
   code: {
@@ -125,15 +124,7 @@ function isThenable(value: unknown): boolean {
   return typeof value === "object" && value !== null && typeof (value as { then?: unknown }).then === "function";
 }
 
-/**
- * Markdoc's `text` node: its content, the text of the Markdown or the value of a variable or a
- * function in it (`{% $x %}`). A value that is a promise (or another thenable), or a list holding one
- * (Markdoc puts a list's items among the children it waits for), is left out: Markdoc's transform
- * waits for one, so the whole document became a promise, which `<Md>` cannot wait for and React
- * suspended on (a server render never finished, a client render showed nothing). The value of a
- * variable comes from the frontmatter prop, `config.variables`, a preset or a function, any of which
- * an app can give a promise.
- */
+/** Leaves out a promise: Markdoc would wait for it, and the whole document would become a promise. */
 function transformText(node: Node): RenderableTreeNodes {
   const content: unknown = node.attributes.content;
   if (isThenable(content)) return null;
@@ -141,15 +132,7 @@ function transformText(node: Node): RenderableTreeNodes {
   return content as RenderableTreeNodes;
 }
 
-// Default Markdoc tags. `partial` replaces Markdoc's built-in tag with one that
-// renders an error for a missing partial, a cycle (same file with the same
-// variables), excessive nesting or more than 1000 partial tags in one render
-// instead of rendering nothing or overflowing the stack, and unwraps the
-// partial's paragraphs when used inline. `include`
-// renders an error for file-include syntax that was not expanded with
-// `resolveIncludes` (`@vaneui/md/include`) before rendering. While these exact
-// schemas are in use, `<Md>` parses both tags as self-closing. Override either
-// via `config.tags`.
+// `partial` replaces Markdoc's own tag; `include` renders an error for an include that was not expanded.
 export const defaultTagsConfig: { partial: Schema; include: Schema } = {
   partial: partialTag,
   include: includeTag,

@@ -9,9 +9,7 @@ on:
 permissions:
   contents: read
 
-# One alpha publish at a time, in push order, so `alpha` never ends up on the older of
-# two quick pushes. A run in progress is never cancelled mid-publish; GitHub keeps only
-# the newest waiting run.
+# Runs in push order, so `alpha` never ends up on the older of two quick pushes.
 concurrency:
   group: publish-alpha
   cancel-in-progress: false
@@ -53,12 +51,7 @@ jobs:
           echo "Please fix the failing tests before merging to main branch."
           exit 1
 
-      # An alpha is published only while a release is pending, that is while the
-      # version in package.json is not on npm yet. npmjs.com shows a package's README
-      # only while the newest publish is the `latest` one: the registry keeps no README
-      # per version, so an alpha published after a stable release leaves the package
-      # page without a README until the next stable release. A push between releases
-      # still runs every check in this workflow; it only skips the publish.
+      # No alpha between releases: npmjs.com shows the README only while the newest publish is `latest`.
       - name: Generate Alpha Version
         id: version
         run: |
@@ -72,8 +65,7 @@ jobs:
             exit 0
           fi
           TIMESTAMP=$(date +%Y%m%d%H%M%S)
-          # The `g` prefix keeps the identifier valid: an all-digit short SHA with a
-          # leading zero is not a legal semver pre-release identifier.
+          # The `g` prefix keeps an all-digit short SHA with a leading zero valid semver.
           SHORT_SHA="g$(git rev-parse --short HEAD)"
           ALPHA_VERSION="${BASE_VERSION}-alpha.${TIMESTAMP}.${SHORT_SHA}"
           echo "Alpha version: $ALPHA_VERSION"
@@ -101,9 +93,7 @@ jobs:
       - name: Verify Package Contents
         run: npm pack --dry-run
 
-      # The exports map targets must exist (publint) and the shipped types must resolve
-      # under every TypeScript moduleResolution mode (attw). Both tools are pinned
-      # devDependencies: this job holds the npm publish token.
+      # publint and attw are pinned exactly in package.json: this job holds the npm publish token.
       - name: Validate Package Exports and Types
         run: npm run check:package
 
@@ -114,11 +104,9 @@ jobs:
           PACKAGE_NAME: ${{ steps.version.outputs.package }}
           BASE_VERSION: ${{ steps.version.outputs.base }}
         run: |
-          # The stable release of this commit may have started while this run was
-          # testing (main and prod pushed close together). An alpha that lands after
-          # it would hide the README, so the stable workflow publishes alone. The
-          # dist-tags endpoint is read because the full package document is cached.
+          # An alpha that lands after the stable release of the same commit would hide the README on npmjs.com.
           PROD_SHA=$(git ls-remote origin refs/heads/prod | cut -f1 || true)
+          # The dist-tags endpoint, because the full package document is cached.
           LATEST=$(curl -fsS "https://registry.npmjs.org/-/package/${PACKAGE_NAME/\//%2f}/dist-tags" \
             | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).latest" 2>/dev/null || true)
           if [ "$PROD_SHA" = "$GITHUB_SHA" ] || [ "$LATEST" = "$BASE_VERSION" ]; then

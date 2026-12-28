@@ -5,19 +5,11 @@ import type { MdPreset } from "./preset";
 import { trimTrailingNewlines } from "./trimNewlines";
 
 export interface PrismHighlighterOptions {
-  /**
-   * A prism-react-renderer theme. Defaults to a version of its GitHub light theme whose token
-   * colors read at 4.5:1 or more on its background.
-   */
+  /** A prism-react-renderer theme. Default: its GitHub light theme with readable token colors. */
   theme?: PrismTheme;
 }
 
-/**
- * prism-react-renderer's GitHub light theme with the colors that failed WCAG 1.4.3 darkened to
- * 4.7:1 or more on its background (#f6f8fa), in the same hues: its comments, numbers, at-rules and
- * attribute names were 2.6 to 2.7:1, its strings and functions 4.3:1. A namespace prefix (`xmlns:`, `svg:`) is no
- * longer drawn at 0.7 opacity, which took a colored token below 3.5:1.
- */
+/** prism-react-renderer's GitHub light theme, with the colors that failed WCAG 4.5:1 darkened. */
 const githubAA: PrismTheme = {
   plain: { color: "#393A34", backgroundColor: "#f6f8fa" },
   styles: [
@@ -35,11 +27,7 @@ const githubAA: PrismTheme = {
   ],
 };
 
-/**
- * A synchronous highlight hook backed by prism-react-renderer. Pass it to
- * `<Md highlight={prismHighlighter()}>`. `prism-react-renderer` is an optional
- * peer dependency; install it to use this subpath.
- */
+/** A highlight hook for `<Md>`. Needs `prism-react-renderer`, an optional peer dependency. */
 export function prismHighlighter(options: PrismHighlighterOptions = {}): HighlightFn {
   const theme = options.theme ?? githubAA;
   const highlight: HighlightFn = (code, language) => (

@@ -10,12 +10,7 @@ const classesOf = (prop: AlignProp): Set<string> => {
   return new Set(template.content.firstElementChild?.classList ?? []);
 };
 
-/**
- * The class the installed `@vaneui/ui` emits for a text-align prop: the one class `<Text {prop}>`
- * has and the same Text aligned another way lacks. Tests read alignment through it, so they ask
- * for the reading-direction start (`textStart`) or a physical side (`textLeft`) as VaneUI names
- * them, not for a class string copied from one release of the library.
- */
+/** Asks the installed library for the class, so the tests hold no class string of one release. */
 export const alignClass = (prop: AlignProp): string => {
   const own = classesOf(prop);
   const other = classesOf(prop === 'textEnd' ? 'textStart' : 'textEnd');

@@ -3,10 +3,7 @@ import { Card } from "@vaneui/ui";
 import { rendererThemeOf, type MdRenderContext, type MdRendererBaseProps } from "../../renderContext";
 import { styleMap } from "../../styleMap";
 
-// The quote's blocks sit in a `display: contents` wrapper. They stay the Card's flex items, so
-// its gap and direction apply as before, but they are no longer its direct children: from
-// @vaneui/ui 1.8 a Title, Text or List placed directly in a Card is set at a smaller panel size,
-// and quoted prose reads at the size of the text around it.
+// The wrapper keeps the quote's blocks from being direct children of the Card, which sets those smaller.
 const contents: React.CSSProperties = { display: "contents" };
 
 export const MdBlockquote: React.FC<MdRendererBaseProps> = (props) => {

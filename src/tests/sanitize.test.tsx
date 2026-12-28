@@ -21,8 +21,7 @@ import {
 } from './fencePayloads';
 import { sameDom } from './variableSites';
 
-// What a fence may produce in a client render, at both levels: the always-on
-// floor (no policy) and the untrusted level (untrustedPreset).
+// The always-on floor, and the untrusted preset.
 
 const LEVELS = [
   ['floor (no policy)', undefined],
@@ -291,10 +290,7 @@ describe.each(LEVELS)('URL props in a vaneui fence, %s', (_level, presets) => {
   });
 });
 
-// `as` is the new name of the `tag` prop: the next minor of `@vaneui/ui` adds it to every component, and the
-// element it names wins over the one `tag` names. The floor checked `tag` alone and passed `as` on, so
-// `Text: {as: script}` would render a <script> with that `@vaneui/ui`. The installed one does not know
-// `as`, so these tests render the fences with components that do (`asRegistry`).
+// The installed `@vaneui/ui` does not render `as`, so these components do.
 
 describe.each(LEVELS)('vaneui fence payloads on components that render their `as`, client render, %s', (_level, presets) => {
   const props = { parseFrontmatter: parseYamlFrontmatter, components: asRegistry, presets: presets as any };
@@ -307,10 +303,7 @@ describe.each(LEVELS)('vaneui fence payloads on components that render their `as
 
   const cases = PAYLOADS.map((p) => [p.name, p] as const);
 
-  /**
-   * The forbidden elements and attributes in the whole page, as text: React puts some elements (a
-   * `<meta>`, a `<link>`) in the document's <head>, not where they are rendered.
-   */
+  /** The whole page, because React moves a `<meta>` or a `<link>` into <head>. */
   const forbiddenInPage = (): string[] => [
     ...[...document.querySelectorAll(FORBIDDEN_ELEMENTS.join(','))].map((el) => `<${el.tagName.toLowerCase()}>`),
     ...forbiddenAttributes(document.documentElement),

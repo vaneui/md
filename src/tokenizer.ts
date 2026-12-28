@@ -34,26 +34,7 @@ const DEFAULT_MAX_NESTING = 100;
 /** `{% /name %}`: a closing tag, which lowers the nesting level. */
 const CLOSING_TAG = /\{%\s*\//y;
 
-/**
- * Keeps unclosed inline tags from reaching the tokenizer's nesting limit.
- *
- * Every opening tag in a paragraph (`{% a %}`) raises the inline nesting
- * level, and nothing lowers it until the tag is closed. Markdoc releases
- * before 0.5.11 carry a tokenizer whose inline loop never ends once the level
- * reaches the limit (100) with text still to read, so about a hundred unclosed
- * tags in one paragraph hung the parse. The dependency range starts at a fixed
- * release; this guard covers an install that still resolves an older one, and
- * makes every release behave the same.
- *
- * The tag rule is wrapped so that it declines one level below the limit. From
- * there on tag syntax in that run of inline content is left as text, except
- * closing tags, which only lower the level. The rest of the document, and the
- * other inline rules in that run, keep working.
- *
- * The wrapper reaches into the tokenizer's Markdown parser, which Markdoc does
- * not document. If a release changes that shape the tokenizer is returned
- * unguarded; such a release is newer than the fix.
- */
+/** Markdoc before 0.5.11 loops forever at 100 open inline tags, so the rule declines the last one. */
 export function guardInlineNesting<T extends object>(tokenizer: T): T {
   try {
     const ruler = (tokenizer as { parser?: { inline?: { ruler?: InlineRuler } } }).parser?.inline?.ruler;
@@ -94,20 +75,7 @@ interface BlockRuler {
 /** The name Markdoc registers its block tag rule (a tag alone on its lines) under. */
 const BLOCK_TAG_RULE = "annotations";
 
-/**
- * Keeps unclosed block tags from reaching the tokenizer's nesting limit.
- *
- * Every opening tag alone on its line (`{% a %}`) raises the block nesting
- * level until it is closed. Once the level reaches the limit (100), the
- * Markdown tokenizer skips every line that is left, so a hundred unclosed
- * block tags dropped the rest of the document without an error.
- *
- * The block tag rule is wrapped so that it does not open a tag that would
- * reach the limit: the line is read as a paragraph instead, where it is an
- * inline tag that ends with the paragraph. Up to 99 open tags parse as before.
- * As with `guardInlineNesting`, a tokenizer of another shape is returned
- * unguarded.
- */
+/** At 100 open block tags the tokenizer drops the rest of the document, so the last one is read as inline. */
 export function guardBlockNesting<T extends object>(tokenizer: T): T {
   try {
     const ruler = (tokenizer as { parser?: { block?: { ruler?: BlockRuler } } }).parser?.block?.ruler;
@@ -158,27 +126,10 @@ const opensValue = (code: number) => code === 91 || code === 123 || code === 40;
 /** `]`, `}` or `)`: a list, a map or a function call closes. */
 const closesValue = (code: number) => code === 93 || code === 125 || code === 41;
 
-/**
- * How many characters the searches below read one at a time before they hand
- * the rest to the engine's string search: a stop that close (a string next to
- * a string) costs less read by hand than a call to the engine.
- */
+/** Reading a few characters by hand costs less than a call to the engine's search. */
 const NEAR = 16;
 
-/**
- * Where the tag that opens at `start` ends: the index of its `%}`, as Markdoc's
- * `findTagEnd` finds it (the first `%}` outside a `"` string, a backslash in a
- * string escaping the character after it), or null for a tag that never ends.
- *
- * Markdoc steps through the source one character at a time and calls a
- * function at each; this goes from one `"`, `\` or `%}` to the next, with the
- * engine's own string search past the first few characters, each search
- * bounded by the next stop, so it reads the same characters in a fraction of
- * the time and stays linear in the tag's length. The inline guard runs it on
- * every opener it meets and the block guard on a line it is asked to make a
- * token for, so for an opener that never closes or closes far down, which
- * Markdoc scans to the end each time, it is what the guards add to that scan.
- */
+/** Finds a tag's end where Markdoc does, but jumps between `"`, `\` and `%}`, which is much faster. */
 function findTagEnd(source: string, start: number): number | null {
   // The first `%}` at or after `pos`.
   let close = source.indexOf(CLOSE, start);
@@ -206,11 +157,7 @@ function firstBefore(source: string, char: string, from: number, to: number): nu
   return at < 0 ? -1 : near + at;
 }
 
-/**
- * Where the string that `pos` is in (just after its opening `"`) ends: the
- * index after the first `"` that no backslash escapes, or -1 for a string
- * that never ends.
- */
+/** The index after the string's closing `"`, or -1. */
 function afterString(source: string, pos: number): number {
   // The first `"` at or after `pos` once searched (-1 for none), -2 before.
   let quote = -2;
@@ -231,13 +178,7 @@ function afterString(source: string, pos: number): number {
   }
 }
 
-/**
- * Whether the lists, maps and function calls in `source` from `from` to `to`
- * (a tag's inner text, which holds no `%}` outside a string) nest more than
- * `MAX_VALUE_DEPTH` deep outside strings. It stops at the first level past
- * that, so a tag that ends far down and nests too deep near its start is read
- * only up to there.
- */
+/** Stops at the first level past the limit, so a long tag is not read to its end. */
 function nestsTooDeep(source: string, from: number, to: number): boolean {
   let depth = 0;
   let inString = false;
@@ -258,15 +199,7 @@ function nestsTooDeep(source: string, from: number, to: number): boolean {
   return false;
 }
 
-/**
- * Where the tag that opens at each of `openers` (positions of `{%` in
- * `source`, ascending) ends, as Markdoc's `findTagEnd` finds it from there, or
- * null. One pass from the end of `source` carries where a scan would stop
- * from each state it can be in at a position (outside a string, inside one,
- * just after a backslash inside one), so the cost is linear in `source`
- * however many openers never close, where a scan from each opener would run to
- * the end of the source once for each of them.
- */
+/** One pass from the end gives every opener its tag's end, so many open tags still cost linear time. */
 function tagEnds(source: string, openers: readonly number[]): Array<number | null> {
   const ends: Array<number | null> = new Array(openers.length).fill(null);
   // Where a scan stops that is at the position after `pos` in each state, -1 for never; each step moves them to `pos`.
@@ -326,35 +259,7 @@ const FENCE_TAG_RULE = "annotations";
 /** An error token's metadata, as Markdoc's tag rules write it. */
 const errorMeta = (location: unknown) => ({ error: { message: VALUE_DEPTH_MESSAGE, location } });
 
-/**
- * Keeps tags whose values nest deeper than `MAX_VALUE_DEPTH` from reaching
- * Markdoc's tag parser.
- *
- * Markdoc parses a tag's attribute values and function arguments, and
- * resolves them during the transform, by recursion: a list nested 2,000 deep
- * in an annotation, a partial's `variables` or a condition overflowed the call
- * stack in the transform, and 10,000 levels already in the parse, so the whole
- * document threw. Such a tag becomes the same error token that tag syntax the
- * parser cannot read becomes, and renders as a tag syntax error in its place
- * (inline or on its own line); everything around it parses as before. Tags
- * inside a code block are read the same way: one nested too deep becomes an
- * error child of the fence, and a fence's own annotation nested too deep is
- * left out and reported in the fence's errors, as a fence annotation the
- * parser cannot read is.
- *
- * The depth is counted in the tag's text, outside strings, before anything
- * parses it, so a tag at most `MAX_VALUE_DEPTH` deep parses exactly as before.
- * What the guard adds stays small next to Markdoc's own search for a tag's end,
- * which runs once per rule that meets an opener and grows with the square of
- * the source when many openers never close or close far down: an opener that
- * never ends is declined here (the block rule after one native search, the
- * inline rule after `findTagEnd`), as Markdoc's rule declines it after its
- * search, so Markdoc does not search a second time; the block rule asks
- * Markdoc's rule at most once for a line it declines, and only the call that
- * makes a token counts the depth; and the ends of the tags in a fence's
- * content come from one pass over it. As with the other guards, a tokenizer
- * of another shape is returned unguarded.
- */
+/** Markdoc reads values by recursion, so a tag nested too deep becomes a syntax error instead. */
 export function guardValueNesting<T extends object>(tokenizer: T): T {
   const parser = (tokenizer as { parser?: { inline?: { ruler?: InlineRuler }; block?: { ruler?: BlockRuler }; core?: { ruler?: CoreRuler } } }).parser;
   try {
@@ -365,8 +270,7 @@ export function guardValueNesting<T extends object>(tokenizer: T): T {
       ruler.at(TAG_RULE, (state, silent) => {
         if (state.src.startsWith(OPEN, state.pos)) {
           const end = findTagEnd(state.src, state.pos);
-          // Markdoc's rule looks for the end from the same place, the same way, and declines a tag
-          // that never ends: decline it here, so an unclosed opener is not scanned a second time.
+          // Markdoc would scan to the end again and decline the tag too.
           if (end === null) return false;
           if (nestsTooDeep(state.src, state.pos + OPEN.length, end)) {
             if (!silent) (state as ValueInlineState).push("error", "", 0).meta = errorMeta(null);
@@ -391,19 +295,11 @@ export function guardValueNesting<T extends object>(tokenizer: T): T {
         const state = blockState as ValueBlockState;
         const start = state.bMarks[startLine] + state.tShift[startLine];
         if (state.src.startsWith(OPEN, start)) {
-          // As in the inline rule: Markdoc's rule searches for the tag's end and declines a tag that
-          // never ends. With no `%}` after the opener, decline it after one native search.
+          // Without a `%}` ahead Markdoc declines the line too, after a slower search.
           if (!state.src.includes(CLOSE, start)) return false;
-          // Asked without making a token, Markdoc's rule parses nothing, and it gives a tag nested too
-          // deep the answer this guard would: only the call that makes a token needs the depth.
+          // A silent call parses nothing, so only the call that makes a token needs the depth.
           if (!silent) {
-            // A tag that ends on its own line (searched on the line alone) is short: its depth is
-            // counted first, and Markdoc is asked whether it reads the line as a block tag only when
-            // that matters. A tag that runs past its line, or never ends, Markdoc searches to its end
-            // anyway: it is asked first (without making a token, and never again after a no, which holds
-            // for the call that makes one too), so that on lines that each open a variable (`{% $a`)
-            // with a `%}` far down, which it declines, no second pass over the rest of the source is
-            // added for each line. A line it reads as a block tag takes the lines up to the tag's end.
+            // Markdoc searches a tag that runs past its line anyway, so it is asked first, and only once.
             const onLine = findTagEnd(state.src.slice(0, state.eMarks[startLine]), start);
             if (onLine === null && !tagRule(state, startLine, endLine, true)) return false;
             const end = onLine ?? findTagEnd(state.src, start);
@@ -447,13 +343,7 @@ export function guardValueNesting<T extends object>(tokenizer: T): T {
   return tokenizer;
 }
 
-/**
- * Hides the tags of a fence that nest too deep from Markdoc's core rule, and
- * returns what puts them back once it has run. An annotation in the fence's
- * info is cut from the info (and reported in the fence's errors); a tag in
- * its content is blanked, which Markdoc reads as an error child, which then
- * takes the nesting message and the tag's own text.
- */
+/** Hides a fence's too deep tags from Markdoc's rule. Returns what puts them back. */
 function hideDeepFenceTags(token: FenceToken): Array<() => void> {
   const undo: Array<() => void> = [];
   const info = token.info;
@@ -478,8 +368,7 @@ function hideDeepFenceTags(token: FenceToken): Array<() => void> {
   for (let at = content.indexOf(OPEN); at >= 0; at = content.indexOf(OPEN, at + 1)) openers.push(at);
   const ends = tagEnds(content, openers);
   const deep: Array<{ start: number; end: number }> = [];
-  // The tags Markdoc's `parseTags` finds in the content, found the same way: from an opener that
-  // never ends it goes on three characters later, from a tag after its `%}`.
+  // Goes on as Markdoc does: three characters after an open tag, or after a tag's `%}`.
   let next = 0;
   openers.forEach((start, index) => {
     if (start < next) return;
@@ -521,18 +410,7 @@ const EMPHASIS = /^(?:em|strong|s)_(?:open|close)$/;
 /** Emphasis nested deeper than this is left as the characters that wrote it. */
 const MAX_EMPHASIS_DEPTH = DEFAULT_MAX_NESTING;
 
-/**
- * Leaves emphasis nested deeper than `MAX_EMPHASIS_DEPTH` as text.
- *
- * The Markdown tokenizer caps the nesting of inline tags and links, but not of
- * emphasis, which it pairs after the fact: `**` repeated 2,000 times around a
- * word (8KB) nested 2,000 elements, and parsing or transforming that overflowed
- * the call stack. Past the cap, an opening token and its closing token become
- * text tokens holding their markup (`**`, `_`, `~~`), so the characters show
- * as written and everything around them renders as before. Emphasis tokens
- * always come in matching pairs, so a stack of them finds each closing token.
- * Returns `tokens` itself; the inline tokens' children are changed in place.
- */
+/** The tokenizer does not cap emphasis, and thousands of levels overflow the stack, so the rest stays text. */
 export function limitEmphasisNesting(tokens: Token[]): Token[] {
   for (const token of tokens) {
     if (Array.isArray(token.children)) limitEmphasisNesting(token.children);
@@ -560,11 +438,7 @@ function toText(token: Token): void {
   Object.assign(token, { type: "text", tag: "", nesting: 0, content: token.markup ?? "" });
 }
 
-/**
- * The rules Markdoc adds to the Markdown parser for `{% %}` syntax: block tags
- * plus fence annotations and tags inside fences (`annotations`, a block rule
- * and a core rule), and inline tags, variables and annotations (`containers`).
- */
+/** The rules Markdoc adds to its Markdown parser for `{% %}` syntax. */
 const TAG_RULES = ["annotations", TAG_RULE];
 
 /** Token types that only tag syntax produces. */
@@ -573,12 +447,7 @@ const TAG_TOKEN = /^(?:tag|tag_open|tag_close|annotation|error)$/;
 const hasTagTokens = (tokens: Token[]): boolean =>
   tokens.some((token) => TAG_TOKEN.test(token.type) || (Array.isArray(token.children) && hasTagTokens(token.children)));
 
-/**
- * Turns `{% %}` syntax off in a tokenizer, so it reads plain Markdown and
- * leaves `{% ... %}` in the text. Returns false when the tokenizer does not
- * have the shape this relies on (the Markdown parser's `disable`) or still
- * produces tag tokens afterwards.
- */
+/** False when this release of Markdoc does not allow it. */
 function disableTagSyntax(tokenizer: Tokenizer): boolean {
   try {
     const parser = (tokenizer as unknown as { parser?: { disable?(names: string[], ignoreInvalid: boolean): unknown } }).parser;
@@ -598,10 +467,7 @@ export interface TokenizeOptions {
 let tokenizer: Tokenizer | undefined;
 let plainTokenizer: Tokenizer | undefined;
 
-/**
- * Tokenizes Markdown with the package's shared, guarded Markdoc tokenizer (one
- * with tag syntax, one without), with emphasis past the depth cap left as text.
- */
+/** Every parse goes through here: Markdoc's own tokenizer has no nesting guards. */
 export function tokenize(source: string, options: TokenizeOptions = {}): Token[] {
   return limitEmphasisNesting(tokenizeRaw(source, options));
 }

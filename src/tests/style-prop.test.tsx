@@ -27,13 +27,7 @@ import {
   withStyleValue,
 } from './styleProps';
 
-// The family of the inline code and code block cases (direction.test.tsx and
-// highlightBackground.test.tsx): every renderer puts the `style` a `transform` hook (or an app's own
-// node) gives it on its element. A map of CSS properties is kept, next to a style the renderer sets
-// itself (the column width of a table header cell). Anything else is dropped and the document
-// renders (see styleProps.ts): a string or a number made React throw, and a list wrote
-// `0:color: red` into the server markup and threw in a browser's client render, so the whole
-// document rendered nothing.
+// A hook can give any renderer a `style`; React throws on one that is not a map.
 
 const DOCUMENT = [
   '# Heading',
@@ -68,10 +62,7 @@ const PROBED = [
   'MdFence', 'MdError', 'MdErrorInline',
 ];
 
-/**
- * Built-in renderers left out: they render no element of their own, or no default node renders them.
- * Each is rendered on its own, outside `<Md>`, below (`ON_ITS_OWN`).
- */
+/** These render no element, or no default node uses them. `ON_ITS_OWN` covers them. */
 const NOT_PROBED = ['MdHardbreak', 'MdSoftbreak', 'MdInline', 'MdText'];
 
 /** Marks the element of each probed renderer (`data-probe`), and gives it `style` when one is passed. */
@@ -206,11 +197,7 @@ describe('a style a transform hook gives any renderer', () => {
   });
 });
 
-// A map React cannot apply (see styleProps.ts): an own `hasOwnProperty` key made React's client render
-// throw "styles.hasOwnProperty is not a function", and a name made of digits made a browser throw on
-// `element.style[0] = ...`, so the whole document rendered nothing; server markup got
-// `has-own-property:1px` and `0:red`. Those keys are dropped, and the declarations next to them (a
-// plain name, a camelCase name, a custom property) are kept.
+// React calls `style.hasOwnProperty`, and a browser refuses a name made of digits.
 
 /** Fails the test on a `console.error`, which is how React reports a style it cannot apply. */
 const failOnConsoleError = (): void => {
@@ -223,10 +210,6 @@ const failOnConsoleError = (): void => {
   afterEach(() => spy.mockRestore());
 };
 
-/**
- * Server markup without a key React's client render cannot set, nor a declaration of a value React
- * cannot write (`withStyleValue`), read back the way a browser reads it.
- */
 const serverMarkup = (element: React.ReactElement): HTMLElement => {
   let html = '';
   expect(() => {
@@ -288,14 +271,7 @@ describe('a style map with keys React cannot set, given to any renderer by a tra
   });
 });
 
-// A map React can set, with a declaration whose value React cannot write (see styleProps.ts): an
-// object whose own `toString` is not a function, a list holding one, a symbol and the like made React
-// throw "Cannot convert object to primitive value" on the server and in a client render, so the whole
-// document rendered nothing; any other object, list or function was written as its text
-// (`--bad:[object Object]`, `--bad:red,blue`, a function's source), and NaN and Infinity as `NaNpx`
-// and `Infinitypx` with a React error. Each such declaration is dropped with its key, and the
-// declarations next to it are kept. A declaration of React's own value types (a string, a finite
-// number, a boolean, `null`, `undefined`) is kept and written as React writes it.
+// React throws on some of these values and writes the others as junk.
 
 describe('a style map with values React cannot write, given to any renderer by a transform hook', () => {
   browserStyleDeclarations();
@@ -378,10 +354,6 @@ const STYLE_ATTRIBUTE_CONFIG = {
   },
 } as NonNullable<MdProps['config']>;
 
-/**
- * A heading, a paragraph, a table header cell and a code block, each given the `style` attribute
- * whose value is written `style` (`{color: "red"}`).
- */
 const styledDocument = (style: string): string => {
   const attribute = `style=${style}`;
   return [
@@ -494,13 +466,7 @@ describe("a style map with values React cannot write, from a Markdown attribute 
   });
 });
 
-// The column width the Markdown gives a table header cell (`{% width="40%" %}`) is a declaration of
-// the cell's style too. The default `th` node reads it as text, but Markdoc renders a value of another
-// type anyway (`Markdoc.validate` reports it, rendering does not check), so `{% width={toString: 1} %}`
-// in a document made React throw "Cannot convert object to primitive value", with the default config
-// and with `untrustedPreset` alike, and the whole document rendered nothing; `{% width={a: 1} %}` wrote
-// `width:[object Object]` into server markup. A width React cannot write is dropped, from the Markdown
-// and from a transform hook; a text or a finite number is kept.
+// Markdoc does not check the type of `width`, so a map reached React and stopped the document.
 
 describe('a table header cell width React cannot write', () => {
   browserStyleDeclarations();
@@ -585,14 +551,7 @@ describe('a table header cell width React cannot write', () => {
   });
 });
 
-// Every built-in renderer on its own, outside `<Md>`: an app's own renderer that passes its props on
-// to a built-in, or a renderer listed in a `vaneui` fence registry, renders it with no `mdContext`
-// and with whatever `style` its caller gives it. The renderers the document above leaves out
-// (`NOT_PROBED`) are here too: no default node renders `MdText` or `MdInline`, but an app maps a node
-// to them (`{ text: { render: 'MdText' } }`) or renders them itself. Each renderer drops a `style`
-// that is not a map, and a declaration of a map React cannot set or write, and keeps the others, next
-// to the style it sets itself (inline code's isolation, a header cell's column width). The line and
-// space breaks render no element that takes props (`<br>`, a space), so they only have to render.
+// An app can render a built-in outside `<Md>`, so each one checks its own `style`.
 
 interface OnItsOwn {
   /** The key in `defaultComponents`. */
@@ -649,7 +608,6 @@ const WITHOUT_AN_ELEMENT = ['MdHardbreak', 'MdSoftbreak'];
 
 const caseName = ({ name, label }: OnItsOwn): string => (label ? `${name}, ${label}` : name);
 
-/** The renderer of `entry` as `defaultComponents` holds it, on its own, marked `data-probe` and given `style` when one is passed. */
 const onItsOwn = (entry: OnItsOwn, ...style: [unknown?]): React.ReactElement => {
   const Renderer = defaultComponents[entry.name as keyof typeof defaultComponents] as React.FC<Record<string, unknown>>;
   const props = { ...entry.props, 'data-probe': entry.name, ...(style.length > 0 ? { style: style[0] } : {}) };
@@ -657,7 +615,6 @@ const onItsOwn = (entry: OnItsOwn, ...style: [unknown?]): React.ReactElement => 
   return entry.within ? entry.within(element) : element;
 };
 
-/** The rendered renderer: its text is there and no element has an indexed style key; its probed element's declarations, if it has one. */
 const ownDeclarations = (entry: OnItsOwn, root: HTMLElement): Record<string, string> | undefined => {
   if (!entry.noText) expect(root.textContent).toContain('Body');
   for (const element of root.querySelectorAll('*')) expect(indexedStyleKeys(element)).toEqual([]);
@@ -683,7 +640,6 @@ const ownBaseline = (entry: OnItsOwn): Record<string, string> | undefined => {
 const ownWithKept = (declarations: Record<string, string> | undefined) =>
   declarations && { ...declarations, ...KEPT_DECLARATIONS };
 
-/** Server markup that renders, with no indexed property, no key React cannot set and no value it cannot write, read back the way a browser reads it. */
 const ownServerMarkup = (element: React.ReactElement): HTMLElement => {
   let html = '';
   expect(() => {

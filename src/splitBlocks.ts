@@ -1,21 +1,6 @@
 import { markdownTokens } from "./tags";
 
-/**
- * Splits Markdown into its top-level blocks, as `<Md>` parses them: a
- * paragraph, a heading, a whole list, a whole blockquote, a table, a code
- * fence, or a block tag with everything up to its closing tag. Each block is
- * an exact slice of `src` without the blank lines around it.
- *
- * The frontmatter is the first block. Lines that belong to no block (link
- * reference definitions) stay with the block before them. The last block may
- * be incomplete: an unclosed fence, or a block tag left open at the top level,
- * takes the rest of the source. A tag left open inside a list item or a
- * blockquote ends with it, and `include` and `partial` tags hold no blocks.
- *
- * Rendering each block as its own document is not the same as rendering the
- * source: reference links, variables and conditions span blocks. `MdStream`
- * renders one document for that reason.
- */
+/** The source of each top-level block. The last one may be incomplete while the text streams in. */
 export function splitBlocks(src: string): string[] {
   // Where each line starts and ends, with the line breaks the tokenizer counts.
   const lineStarts: number[] = [0];

@@ -2,13 +2,7 @@
 import Markdoc, { type RenderableTreeNode, type Tag } from "@markdoc/markdoc";
 import { attributeText } from "./attributeValue";
 
-/**
- * A post-transform hook. Runs on Markdoc's renderable tree after
- * `Markdoc.transform` and before rendering to React, so it can rewrite nodes
- * (add heading anchors, rewrite links, collect a table of contents, and so
- * on). Return the (possibly mutated) tree. Compose several by running them in
- * order; presets contribute transforms that merge into one chain.
- */
+/** Changes Markdoc's tree before it is rendered, for heading anchors, links or a table of contents. */
 export type MdTransform = (tree: RenderableTreeNode) => RenderableTreeNode;
 
 type TagTest = string | ((tag: Tag) => boolean);
@@ -59,11 +53,7 @@ function containsLink(node: RenderableTreeNode): boolean {
 /** Everything but letters, combining marks and digits of any script, `_`, whitespace and `-`. */
 const NOT_SLUG_CHARACTER = /[^\p{L}\p{M}\p{N}_\s-]/gu;
 
-/**
- * GitHub-style slug: lower case, punctuation dropped, whitespace and `_` to
- * `-`. Letters and digits of every script are kept, so `Привет мир` becomes
- * `привет-мир`. An ASCII heading gets the id it always got.
- */
+/** GitHub-style. Keeps the letters and digits of every script. */
 function slugify(value: string): string {
   return value
     .toLowerCase()
@@ -76,45 +66,15 @@ function slugify(value: string): string {
 export interface HeadingAnchorsOptions {
   /** Heading render name to match. Default `"MdHeading"`. */
   name?: string;
-  /**
-   * Slug function for the heading text, so a consumer can match its own anchor
-   * convention (for example a docs site's existing table-of-contents ids).
-   * Default: the built-in GitHub-style slugify, which keeps letters and digits
-   * of every script. Repeats of the slug it returns still get `-1`, `-2`, ...
-   */
+  /** Makes the id from the heading's text. Default: GitHub-style. Repeats still get `-1`, `-2`. */
   slug?: (text: string) => string;
-  /**
-   * When true, wrap the heading's content in a plain `<a href="#id">` so the
-   * heading itself is clickable. A heading that already holds a link keeps its
-   * content as it is and gets only the id, since links cannot nest. Default
-   * false. Consumers that need a framework
-   * link (for example `next/link`) or custom styling should keep their own
-   * heading renderer instead of enabling this.
-   */
+  /** Wraps the heading in a link to itself, unless it already holds a link. Default: false. */
   link?: boolean;
-  /**
-   * Text put before every id this transform makes, repeats included
-   * (`prefix: "msg-2-"` gives `msg-2-setup`, `msg-2-setup-1`). Ids are unique
-   * within one document only, so give each document on a page its own prefix
-   * when several of them show the same headings (a chat, a list of comments):
-   * otherwise both get `id="setup"` and the second one's anchor scrolls to the
-   * first. Ids the document sets itself (`{% #my-id %}`) stay as written.
-   * Default `""`.
-   */
+  /** Goes before every generated id. Give each document on a page its own, or their ids repeat. */
   prefix?: string;
 }
 
-/**
- * Add a slug `id` to heading tags that lack one, derived from their text
- * (inline code included), and optionally wrap the heading content in a
- * self-anchor (not when the heading holds a link). An id is used once per document: a repeated slug gets `-1`,
- * `-2` and so on, counting the ids headings already carry. A heading whose
- * slug is empty gets no id. An id that is not text (a map, a list, a boolean,
- * NaN or Infinity, which the renderer does not write) counts as no id, so the
- * heading gets a slug; a finite number counts as its digits. `prefix` goes
- * before every generated id, so documents on one page keep their ids apart. Targets the default heading
- * renderer name (`MdHeading`) unless `name` is given.
- */
+/** Gives headings an id made from their text. A repeated one gets `-1`, `-2`. */
 export function headingAnchors(options: HeadingAnchorsOptions = {}): MdTransform {
   const { name = "MdHeading", slug = slugify, link = false, prefix = "" } = options;
   return (tree) => {

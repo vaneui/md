@@ -246,8 +246,7 @@ describe('sanitizeSpecProps — always-on fence prop hardening', () => {
 });
 
 describe('sanitizeSpecProps — style and className of the wrong type', () => {
-  // React throws on a `style` that is not an object, and VaneUI components split `className` as
-  // a string, so either one of another type stopped the whole render.
+  // React throws on a `style` that is no object, and the components split `className` as text.
   it('keeps style only as a plain object and className only as text', () => {
     expect(sanitizeSpecProps({ style: 'color: red' })).toEqual({});
     expect(sanitizeSpecProps({ style: 5 })).toEqual({});
@@ -265,8 +264,7 @@ describe('sanitizeSpecProps — style and className of the wrong type', () => {
     expect(sanitizeSpecProps({ style: 'color: red', className: { a: 1 } }, policy)).toEqual({});
   });
 
-  // React takes a list's indexes for property names: `style="0:color: red"` in server markup, and a
-  // browser's client render throws on `element.style[0] = ...` (see styleProps.ts).
+  // React reads a list's indexes as property names, and a browser throws on `element.style[0]`.
   it('drops a style that is a list, of declarations or of maps, with or without a policy', () => {
     const policy = { ...strictSanitizePolicy, allowedProps: ['style'] };
     for (const style of [['color: red'], [{ color: 'red' }], []]) {
@@ -336,7 +334,7 @@ describe('sanitizeSpecProps — style and className of the wrong type', () => {
 /** A strict policy that lets `style` through on purpose. */
 const styleAllowed = { ...strictSanitizePolicy, allowedProps: ['style'] };
 
-/** Fails the tests of the enclosing `describe` on a `console.error`, which is how React reports a style it cannot apply. */
+/** React reports a style it cannot apply through `console.error`. */
 const failOnConsoleError = (): void => {
   let consoleError: jest.SpyInstance;
   beforeEach(() => {
@@ -364,9 +362,7 @@ const styledFenceDocument = (style: string) =>
     'after',
   ].join('\n');
 
-// The levels that let `style` through: the floor, and a strict policy that allows it on purpose.
-// `untrustedPreset` drops `style`. A parser that returns maps without a prototype reaches the
-// sanitizer through `expandShorthand`, which copies every map.
+// `untrustedPreset` drops `style`, so it is not here.
 const STYLE_LEVELS: Array<[string, Partial<MdProps>]> = [
   ['the floor', { parseFrontmatter: parseYamlFrontmatter }],
   ['a strict policy that allows style', { parseFrontmatter: parseYamlFrontmatter, sanitize: styleAllowed }],
@@ -387,11 +383,7 @@ const expectStyledFence = (root: HTMLElement) => {
   ]);
 };
 
-// A map React cannot apply (see styleProps.ts): YAML reads `style: {hasOwnProperty: 1}` and
-// `style: {0: red}` in a fence into maps that passed the sanitizer as they were. React's client render
-// threw "styles.hasOwnProperty is not a function" on the first, a browser threw on `element.style[0] =`
-// for the second, and server markup got `has-own-property:1px` and `0:red`. Those keys are dropped and
-// the declarations next to them are kept, at every level that lets `style` through.
+// React calls `style.hasOwnProperty`, and a browser refuses a name made of digits.
 describe('sanitizeSpecProps — a style map with keys React cannot set', () => {
   failOnConsoleError();
 
@@ -406,9 +398,7 @@ describe('sanitizeSpecProps — a style map with keys React cannot set', () => {
     },
   );
 
-  // A YAML parser makes no map without a prototype, but a custom `parseFrontmatter` or an app that
-  // calls sanitizeSpecProps itself can pass one, and React's client render threw on it
-  // ("styles.hasOwnProperty is not a function").
+  // React calls `style.hasOwnProperty`, which such a map lacks.
   describe('a map without a prototype comes back as a style React applies, with its declarations', () => {
     const STYLES: Array<[string, Record<string, unknown>]> = [
       ['only declarations', { ...KEPT_STYLE }],
@@ -511,16 +501,7 @@ describe('sanitizeSpecProps — a style map with keys React cannot set', () => {
   });
 });
 
-// A map React can set, with a declaration whose value React cannot write (see styleProps.ts). YAML
-// reads `style: {width: {toString: 1}}`, `[{toString: 1}]`, `{a: 1}`, `[red, blue]`, `.nan` and
-// `.inf` in a fence, and the sanitizer passed them on at every level that lets `style` through: React
-// threw "Cannot convert object to primitive value" on the first ones, on the server and in a client
-// render, so the whole document rendered nothing, and wrote the others as `[object Object]`,
-// `red,blue`, `NaNpx` and `Infinitypx`. An app that calls sanitizeSpecProps itself can pass any value
-// (a symbol, a function, an object without a prototype), and what it returns reaches React as it is.
-// Each such declaration is dropped with its key, the declarations next to it are kept, and the
-// declarations of React's own value types (a string, a finite number, a boolean, `null`,
-// `undefined`) are kept as they are.
+// React throws on some of these values and writes the others as junk.
 describe('sanitizeSpecProps — a style map with values React cannot write', () => {
   failOnConsoleError();
 
@@ -1010,10 +991,7 @@ describe('sanitizeSpecProps — URL props', () => {
   });
 });
 
-// `as` is the new name of the `tag` prop: the next minor of `@vaneui/ui` adds it to every component (`tag`
-// keeps working, and `as` wins when both are given). `sanitizeSpecProps` checked `tag` alone and
-// passed `as` on like any prop it does not know, so with that `@vaneui/ui` a fence's `as: script` would
-// render a <script>. The two names are one prop: the same check, under the name it was written in.
+// `as` is the new name of `tag`, so both take the same check.
 
 /** Element names the `tag` prop takes at the floor. */
 const SAFE_ELEMENTS = [
@@ -1030,7 +1008,6 @@ const REFUSED_NAMES = [
   'my-widget', 'Card', '', ' ', ' section', 'section ', 'sec\ntion', 'section script', 'section>', 'constructor', '__proto__', 'toString', 'valueOf', 'hasOwnProperty',
 ];
 
-/** Values that are not strings: from YAML (class instances from its explicit tags), or from an app that calls the function itself. */
 const NOT_NAMES: ReadonlyArray<[string, unknown]> = [
   ['null', null],
   ['undefined', undefined],

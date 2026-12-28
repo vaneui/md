@@ -6,8 +6,7 @@ import { parseYamlFrontmatter } from '../yaml';
 import { renderSpec, type ComponentRegistry } from '../spec';
 import { fence, INHERITED_KEYS } from './fencePayloads';
 
-// Names a document chooses must never be looked up through the prototype
-// chain: `constructor`, `toString` and the like exist on every plain object.
+// `constructor` and `toString` exist on every object, so a lookup must read own keys only.
 
 const keys = INHERITED_KEYS.map((key) => [key]);
 

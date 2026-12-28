@@ -1,14 +1,4 @@
-// Writes a `.d.mts` and a `.d.cts` next to every `.d.ts` in dist, so the types
-// resolve under TypeScript's `node16` / `nodenext` module resolution as well as
-// under `bundler`.
-//
-// The package is `"type": "module"`, so a plain `.d.ts` is read as an ES module
-// declaration, where a relative import needs a file extension, and a consumer
-// that `require`s the package needs CommonJS declarations. Each variant gets
-// its relative specifiers rewritten to explicit paths: `./x.mjs` resolves only
-// to `./x.d.mts`, and `./x.cjs` only to `./x.d.cts`, so the whole tree is
-// written, not just the entries. The `.d.ts` files stay for the top-level
-// `types` field.
+// Writes a `.d.mts` and a `.d.cts` next to every `.d.ts`, which would type the package as an ES module only.
 import fs from "node:fs";
 import path from "node:path";
 
@@ -47,10 +37,7 @@ for (const file of declarations) {
 
 console.log(`generate-dual-types: ${declarations.length} .d.mts and ${declarations.length} .d.cts files`);
 
-// The `./styles` entry points at a CSS file, which TypeScript cannot read. Its `types`
-// conditions point at this empty module instead, so `import "@vaneui/md/styles"` in a
-// TypeScript file resolves. TypeScript 6 reports a side-effect import it cannot resolve as an
-// error (`noUncheckedSideEffectImports` is on by default).
+// TypeScript 6 rejects an import of a CSS file without types, so `./styles` gets an empty module.
 const styles = path.join(dist, "styles");
 fs.mkdirSync(styles, { recursive: true });
 for (const extension of [".d.mts", ".d.cts"]) {

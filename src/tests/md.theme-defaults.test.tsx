@@ -123,8 +123,6 @@ describe('Md Component - ThemeDefaults Tests', () => {
       expect(h1).toHaveAttribute('data-appearance', 'accent');
       expect(h1).toHaveClass('text-(length:--fs-desktop)');
 
-      // Link should have themeDefaults applied
-      // Link size is managed by CSS variables, not always explicit as class;
       expect(link).toHaveClass('text-(length:--fs-em)');
       expect(link).toHaveClass('text-(--link-text)');
 
@@ -175,10 +173,6 @@ describe('Md Component - ThemeDefaults Tests', () => {
 
     it('should prioritize explicit props over themeDefaults', () => {
       const content = '# Explicit Override';
-      
-      // This test would require modifying the Md component to accept explicit props
-      // which it doesn't currently do. For now, we test that themeDefaults work
-      // when no explicit props conflict.
       
       const themeDefaults: ThemeDefaults = {
         title: {

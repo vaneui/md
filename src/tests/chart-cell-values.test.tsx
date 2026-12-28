@@ -14,20 +14,7 @@ import type { ComponentRegistry } from '../spec';
 import type { MdProps } from '../types';
 import { CHART_CELL_PAYLOADS, fence, NOT_TEXT_CELL_VALUES, type ChartCellPayload } from './fencePayloads';
 
-// The README promises that a mistake in a chart fence never stops the document: each entry of
-// `chartsRegistry` checks and copies the fence's props before the chart renders. The rows are
-// copied as they are, though, and a chart writes the cell of its label column with `String(cell)`
-// (the x axis labels, a ScatterChart's point labels and legend groups, a Heatmap's row labels, and
-// the hidden data table of each). A cell such as `{month: {toString: 1}}` made the chart throw
-// "Cannot convert object to primitive value", and the whole document rendered nothing, at the floor
-// and with the setup the README gives for untrusted charts (`chartFenceProps` under the strict
-// policy) alike; any other map was written as an `[object Object]` label and a list as its items
-// joined by commas. Such a cell counts as missing: the chart renders as it does for a row without a
-// value in that column, the other rows keep their labels, and the content after the fence renders.
-// The same holds for the chart's own props a chart writes as text: an `aria-label` that is a map or a
-// list (the caption of its data table, so a map threw "Objects are not valid as a React child"), and
-// a ScatterChart's `xFormat` (number format options for the x axis, which the entry passed on
-// unchecked, so options `Intl.NumberFormat` rejects threw).
+// A chart writes label cells with `String(cell)`, which throws on some maps and stops the document.
 
 /** Fails the test on a `console.error`, which is how React reports a value it cannot write. */
 const failOnConsoleError = (): void => {
@@ -54,10 +41,7 @@ const LEVELS: Array<[string, Partial<MdProps>]> = [
 /** A paragraph, the fence, and a paragraph after it. */
 const documentWith = (yaml: string): string => `Before.\n\n${fence(yaml)}\n\nAfter the fence.`;
 
-/**
- * Ids from `useId` differ between two roots: as React writes them, and as a chart writes them into
- * its gradient ids (`vc` and the id's letters and digits, `vcr0-0`).
- */
+/** Ids from `useId` differ between two roots, also inside a chart's gradient ids. */
 const normalize = (html: string): string =>
   html
     .replace(/«[rR][0-9a-zA-Z]*»/g, '«id»')
@@ -175,21 +159,9 @@ describe('controls: label cells that are text render as before (passes before th
   });
 });
 
-// A chart reads the cell of its label column from each row by name (`row[x]`). The entry copied the
-// rows into plain maps, so a label column named after a property every map inherits read the
-// inherited value in a row without a cell of its own: `x: constructor` labelled that row
-// `function Object() { [native code] }` (on the axis, in the hidden data table, as a ScatterChart's
-// point label or legend group, as a Heatmap's row label), `toString`, `hasOwnProperty` and `valueOf`
-// the source text of those functions, and `__proto__` `[object Object]`. Only a row's own cells
-// count: such a row has an empty label, as in a column with any other name, the rows with a cell of
-// their own in that column keep it, and the chart and the document render.
+// A label column named `constructor` read the inherited function in a row without that cell.
 
-/**
- * Names of properties every map inherits, as the name of a chart's label column, and whether the
- * rows hold cells of their own in that column. A row with an own `toString` cell is a map the floor
- * drops as a value that cannot be turned into text (`'' + {toString: "Feb"}` throws), and an own
- * `__proto__` cell is left out when the rows are copied, so those two columns hold no own cells here.
- */
+/** Whether rows can hold a cell of their own under the name: `toString` and `__proto__` cells are dropped. */
 const INHERITED_NAMES: ReadonlyArray<[name: string, ownCells: boolean]> = [
   ['constructor', true],
   ['hasOwnProperty', true],
@@ -201,17 +173,13 @@ const INHERITED_NAMES: ReadonlyArray<[name: string, ownCells: boolean]> = [
 /** `name` with its first letter replaced by `z`: a column name no map inherits, which the chart writes the same way. */
 const ownNameFor = (name: string): string => name.replace(/[a-z]/i, (letter) => (letter === letter.toUpperCase() ? 'Z' : 'z'));
 
-/**
- * Markup with every form of the column name the chart writes (as it is, and as words: `has own
- * property`, `Has own property`) turned into the form of `ownNameFor(name)`.
- */
+/** The chart also writes the name as words, such as `Has own property`. */
 const renamed = (html: string, name: string): string => {
   const words = name.split(/_+|(?=[A-Z])/).filter(Boolean);
   const pattern = new RegExp(`_*${words.join('[\\s_-]*')}_*`, 'gi');
   return html.replace(pattern, (match) => ownNameFor(match));
 };
 
-/** A payload's fence without the first row's label cell, its label column named `name`, the other rows' cells kept or left out. */
 const withColumnNamed = (payload: ChartCellPayload, name: string, ownCells: boolean): string => {
   const yaml = ownCells ? payload.without : payload.without.replace(new RegExp(`\\b${payload.column}: [^,}]+, ?`, 'g'), '');
   return yaml.replace(new RegExp(`\\b${payload.column}\\b`, 'g'), name);
@@ -295,10 +263,7 @@ describe('MdStream, chart fences whose label column is named after an inherited 
   });
 });
 
-// A chart names itself with its `aria-label` (the label of its plot and the caption of its data
-// table). At the floor a map reached the chart as it was given: the caption threw "Objects are not
-// valid as a React child" on nine charts, and the other three wrote `aria-label="[object Object]"`.
-// The strict policy passes an `aria-*` prop only as a primitive, so there it was dropped already.
+// React throws on a map as the caption of the data table.
 
 /** A chart of each kind with the data it needs, `aria-label` holding a value, and without it. */
 const CHART_FENCES: ReadonlyArray<[chart: string, yaml: (extra: string) => string]> = [
@@ -347,14 +312,7 @@ describe.each(LEVELS)("a chart's aria-label that is not text, at %s", (_level, l
   });
 });
 
-// `xFormat` is a ScatterChart's number format for its x axis, the companion of `format`. The entry
-// checks `format` with `Intl.NumberFormat` and drops options it rejects, but passed `xFormat` on as
-// it came, so at the floor `xFormat: {style: currency}` threw "Currency code is required with
-// currency style" and a currency holding `{toString: 1}` threw "Cannot convert object to primitive
-// value": the whole document rendered nothing. `xFormat` is checked like `format` now, and it is in
-// `chartFenceProps`, so the README setup for untrusted charts keeps it as well: there too a valid
-// one formats the x axis and one `Intl.NumberFormat` rejects is dropped. Before, the strict policy
-// dropped every `xFormat` as an unknown prop, valid or not.
+// `xFormat` is `format` for the x axis, and `Intl.NumberFormat` throws on bad options.
 
 describe.each(LEVELS)("a ScatterChart's xFormat, checked like format, at %s", (_level, levelProps) => {
   failOnConsoleError();
@@ -394,10 +352,7 @@ describe.each(LEVELS)("a ScatterChart's xFormat, checked like format, at %s", (_
   });
 });
 
-// The rest of the text a chart writes comes from props the entry checks already: series, bar, line
-// and column labels, reference line and range labels, `strings`, `format`, the labels and notes of
-// donut parts, funnel steps, bar list rows and tracker days. These hold the same values and render
-// as without them, or leave out an item whose label is not text, as before.
+// The entry already checks these props, so they must behave as before.
 
 interface CheckedPayload {
   name: string;
@@ -476,16 +431,12 @@ describe.each(LEVELS)('text a chart writes from props its entry checks already, 
   );
 });
 
-// While a model writes the fence, MdStream renders each step's YAML as it stands. The cell arrives
-// in the middle of a row and stays to the end of the fence, so each step after it rendered nothing.
+// The cell arrives in the middle of a stream, so every later step held it.
 
 /** A parser that returns the YAML value as it is (see stream-fence.test.tsx). */
 const rawParser = (raw: string) => parse(raw) as Record<string, unknown>;
 
-/**
- * Whether two rendered documents are the same DOM, as `sameDom` in stream-fence.test.tsx reads
- * them: the same elements, text and attribute values, ids from `useId` aside, in any attribute order.
- */
+/** Ids from `useId` and the order of the attributes may differ. */
 const sameDom = (received: HTMLElement, expected: HTMLElement): void => {
   const normalized = (root: HTMLElement) => {
     const copy = root.cloneNode(true) as HTMLElement;

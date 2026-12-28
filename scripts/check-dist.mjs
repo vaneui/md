@@ -1,6 +1,4 @@
-// Fails the build if the client banner is missing, React context leaks into a
-// server-safe bundle, Markdoc is bundled or imported by name, or an entry does
-// not load in plain Node.
+// Fails the build when a bundle breaks React Server Components, bundles Markdoc or does not load in Node.
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -11,8 +9,7 @@ const bundles = fs.readdirSync(dist).filter((f) => /\.(esm\.js|cjs)$/.test(f));
 const problems = [];
 
 const MARKDOC = "@markdoc/markdoc";
-// `import { Tag } from "@markdoc/markdoc"` or `import Markdoc, { Tag } from ...`: Node cannot
-// import names from Markdoc's CommonJS build, so an ESM bundle may only use the default export.
+// Node cannot import names from Markdoc's CommonJS build, only its default export.
 const namedMarkdocImport = /import\s+(?:[\w$]+\s*,\s*)?(?:\{[^}]*\}|\*\s*as\s+[\w$]+)\s*from\s*["']@markdoc\/markdoc["']/;
 let usesMarkdoc = false;
 

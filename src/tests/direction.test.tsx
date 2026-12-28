@@ -42,17 +42,7 @@ import {
   styleHook,
 } from './styleProps';
 
-// Code reads left to right in every language. In a right-to-left document the code inherits
-// `direction: rtl`, and the bidi algorithm then moves the punctuation at the ends of a line:
-// `foo(1, 2);` shows as `;foo(1, 2)`. Every place md renders code sets `dir="ltr"` on the element
-// around it. A code block's box is a block, so `dir="ltr"` sets the direction of its lines.
-// Inline code also needs `unicode-bidi: isolate` as an inline style on the element itself. The
-// browser's own `[dir]` rule would isolate it, but since @vaneui/ui 1.14.0 the library's stylesheet
-// sets `unicode-bidi: plaintext` on `.vane-code` (read from the installed stylesheet below). That
-// rule wins over the browser's, and with `plaintext` the code takes its direction from its first
-// strong letter and ignores `dir`: `"مرحبا" + name` then reads `name + "مرحبا"`. Only an inline
-// style beats the rule. The `dir` attribute and the inline style are what a browser reads; jsdom
-// has no layout and loads no stylesheet, so the glyph order itself needs a browser check.
+// jsdom has no layout, so these tests read `dir` and the inline style a browser would follow.
 
 const RTL_DOC = 'نص عربي مع `foo(1, 2);` في السطر.';
 const fence = (language: string, body = 'const x = foo(1, 2);') => ['```' + language, body, '```'].join('\n');
@@ -134,9 +124,6 @@ describe('code in a right-to-left document', () => {
   });
 });
 
-// Inline code that starts with an Arabic or Hebrew word reads as written, left to right, wherever
-// md renders it: `"مرحبا" + name` keeps `name` on the right of the Arabic word. With the library's
-// `unicode-bidi: plaintext` and `dir="ltr"` alone it read `name + "مرحبا"`.
 const INLINE_CODE: Array<[string, string, string[]]> = [
   ['a paragraph', `نص \`${RTL_CODE}\` و \`${LTR_CODE}\` نص.`, [RTL_CODE, LTR_CODE]],
   ['a heading', `## عنوان \`${RTL_CODE}\``, [RTL_CODE]],
@@ -239,8 +226,6 @@ describe('a theme slot or an attribute does not drop the isolation of inline cod
     expectIsolatedLtr(codes);
   });
 
-  // A transform hook can give the code tag attributes of its own, a style among them. The code
-  // keeps that style and stays isolated.
   const colorCode: MdTransform = (tree) => {
     visit(tree, 'MdCode', (tag) => {
       tag.attributes.style = { color: 'rebeccapurple' };
@@ -260,10 +245,6 @@ describe('a theme slot or an attribute does not drop the isolation of inline cod
   });
 });
 
-// A `style` reaches inline code from a `transform` hook or from an app's own `code` node. The code
-// keeps a map of CSS properties, with its isolation after it, and drops anything else (see
-// styleProps.ts): a string or a number made React throw, and a list wrote `0:color: red` into the
-// server markup and threw in a browser's client render, so the document rendered nothing.
 describe('a style on inline code that is not a map is dropped, and the document renders', () => {
   browserStyleDeclarations();
 
@@ -367,9 +348,7 @@ describe('a style on inline code that is not a map is dropped, and the document 
   });
 });
 
-// Why md sets the style: the installed @vaneui/ui stylesheets set `unicode-bidi: plaintext` on
-// inline code. If a release of the library drops that rule, the first test fails, and the header
-// comment of this file (and the inline style, which then does no harm) can be revisited.
+// The reason for the inline style. If this fails, @vaneui/ui dropped its rule and the style can go.
 const STYLESHEETS = ['ui.css', 'vars.css'];
 
 interface BidiRule {
@@ -416,8 +395,6 @@ describe.each(STYLESHEETS)('the installed @vaneui/ui stylesheet and md code: %s'
     expect(rules.filter((rule) => rule.important && reaches(code, rule.selector))).toEqual([]);
   });
 
-  // A code block's lines take the direction of its `dir="ltr"` box, unless a `plaintext` rule
-  // reaches the box or an element in it.
   test.each(highlighters)('the `plaintext` rule reaches no element of a code block: %s', (_name, props) => {
     const { container } = renderRtl(<Md {...props} />);
     const box = container.querySelector('pre')?.closest('[dir]');
@@ -438,10 +415,7 @@ describe('quotes in a right-to-left document', () => {
   });
 });
 
-// Text starts where a line of its language starts: on the left in English, on the right in Arabic
-// or Hebrew. VaneUI's `textStart` follows the nearest `dir`; a physical `textLeft` (what the text
-// components defaulted to before @vaneui/ui 1.14.0) keeps an Arabic paragraph on the far side.
-// A side only the Markdown asks for (a table column marked `:--` or `--:`) may be physical.
+// `textStart` follows the page direction; `textLeft` would keep an Arabic paragraph on the wrong side.
 describe('text in a right-to-left document', () => {
   const START = alignClass('textStart');
   const PHYSICAL = [alignClass('textLeft'), alignClass('textRight')];

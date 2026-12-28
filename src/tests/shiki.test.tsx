@@ -1,9 +1,7 @@
 import React from 'react';
 import { render } from '@testing-library/react';
 
-// shiki v4 is ESM-only; mock its sync core + engine so this test exercises the
-// wrapper logic (loaded-language routing, dangerouslySetInnerHTML output,
-// unknown-language fallback) without loading the real ESM package under jest.
+// shiki is ESM-only, so its sync core is mocked.
 jest.mock('shiki/engine/javascript', () => ({
   createJavaScriptRegexEngine: () => ({}),
 }));

@@ -1,19 +1,4 @@
-/**
- * Load-time file includes for Markdown source text. Node only: this module
- * reads from the file system, so import it from a server or a build step,
- * never from browser code. It is a separate subpath (`@vaneui/md/include`) so
- * the main entry stays browser-safe.
- *
- * `resolveIncludes` and `resolveIncludesAsync` share one core: a generator
- * (`expandLines` / `includeFile`) that does all parsing, path resolution and
- * error handling, and yields an I/O request whenever it needs a file read or
- * a real path. The sync and async drivers only perform that I/O and feed the
- * result back in.
- *
- * Lines go straight into the result, each with the prefixes of every include
- * tag above it, so the length of the result is known (and checked against
- * `maxOutputLength`) before a line is built.
- */
+/** Node only. Both functions share one generator that yields its reads, so sync and async behave the same. */
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { BlockScanner, expandTabs, type OpenFence } from "./include-blocks";
@@ -28,21 +13,12 @@ export type IncludeErrorCode =
   | "limit"
   | "read-failed";
 
-/**
- * Global brand on every IncludeError, so `instanceof` also recognizes errors
- * created by another copy of this module (for example the CommonJS and ES
- * module builds loaded side by side).
- */
+/** `instanceof` also accepts an error made by the other build (CommonJS or ES module) of this file. */
 const INCLUDE_ERROR_BRAND = Symbol.for("@vaneui/md/IncludeError");
 
 /** Thrown (or passed to `onError`) when an include tag cannot be expanded. */
 export class IncludeError extends Error {
-  /**
-   * `instanceof IncludeError` accepts real instances and any `Error` with the
-   * `Symbol.for("@vaneui/md/IncludeError")` brand as an own property.
-   * Subclasses only accept their own instances. A value whose prototype
-   * cannot be read (a revoked Proxy) is not an IncludeError.
-   */
+  /** Subclasses accept only their own instances. A revoked Proxy is not an IncludeError. */
   static [Symbol.hasInstance](value: unknown): value is IncludeError {
     const hasInstance = Function.prototype[Symbol.hasInstance];
     try {
@@ -66,10 +42,7 @@ export class IncludeError extends Error {
   readonly from: string;
   /** 1-based line number of the tag within `from`. */
   readonly line: number;
-  /**
-   * Absolute paths of the include stack, outermost first: the entry file
-   * first and `from` last.
-   */
+  /** Absolute paths of the include stack, outermost first. */
   readonly chain: readonly string[];
   /** The underlying error, set for `read-failed`. */
   declare readonly cause?: unknown;
@@ -109,59 +82,23 @@ export class IncludeError extends Error {
 export interface ResolveIncludesOptions {
   /** Path of the file `source` was read from. Relative include paths resolve against its directory. Required. */
   filePath: string;
-  /** Includes must resolve to files inside this directory. A leading `/` (or `\`) in an include path resolves from here. Default: process.cwd(). */
+  /** Includes must stay inside this directory, and a leading `/` resolves from it. Default: process.cwd(). */
   root?: string;
   /** Maximum nesting depth (entry file = depth 0). Default: 16. */
   maxDepth?: number;
-  /**
-   * Maximum number of successful includes in one call, counting a file each
-   * time it is included. Exceeding it raises an IncludeError with code
-   * "limit", which stops include trees that fan out exponentially.
-   * Default: 1000.
-   */
+  /** Maximum number of includes in one call, so an include tree cannot fan out. Default: 1000. */
   maxIncludes?: number;
-  /**
-   * Maximum length of the result, in characters. The source's own text counts
-   * from the start, and included lines count, with their prefixes, as they are
-   * added: the include whose content would make the result longer raises an
-   * IncludeError with code "limit". That error is always thrown, without
-   * calling `onError`. Only included content raises it, so a source with no
-   * includes is returned whatever its length. Default: 10_000_000.
-   */
+  /** Maximum length of the result in characters. Always throws, without `onError`. Default: 10_000_000. */
   maxOutputLength?: number;
-  /**
-   * File extensions an include may target, compared case-insensitively
-   * (a leading dot is optional). Anything else raises an IncludeError with
-   * code "extension", so `{% include "/.env" %}` cannot inline a secret.
-   * `false` allows any file. Default: [".md", ".mdoc", ".markdown"].
-   */
+  /** Extensions an include may target; `false` allows any file. Default: [".md", ".mdoc", ".markdown"]. */
   extensions?: readonly string[] | false;
-  /**
-   * Resolve symlinks: every include must have a real path inside the real
-   * path of `root`, cycles are detected by real path, and files are read from
-   * the real path that was checked. Default: true with the default reader,
-   * false with a custom `readFile` (whose files may be virtual). Set it to
-   * true for a `readFile` that wraps the file system, such as a cache.
-   */
+  /** Check containment and cycles on real paths, through symlinks. Default: true, but false with `readFile`. */
   checkRealPaths?: boolean;
-  /**
-   * Read a file as UTF-8 text. Default: fs.readFileSync(path, "utf8").
-   * To report a missing file, throw an error whose `code` is "ENOENT".
-   */
+  /** Default: fs.readFileSync(path, "utf8"). For a missing file, throw an error with the `code` "ENOENT". */
   readFile?: (absolutePath: string) => string;
-  /**
-   * Called for each failed include; the string it returns replaces the tag
-   * line (prefixed like included content; an empty string removes the line).
-   * It must return a string synchronously. Default: throw the IncludeError.
-   */
+  /** Returns the text that replaces a failed include's line. Default: throw the IncludeError. */
   onError?: (error: IncludeError) => string;
-  /**
-   * Called after each file is included, e.g. to collect dependencies for a
-   * file watcher or cache key. Called once per successful include (so twice
-   * for a file included twice), in document order, right after the file is
-   * read and before its own includes are expanded. Not called for a failed
-   * include; `error.file` in `onError` has the path a watcher needs.
-   */
+  /** Called after each successful include, in document order: collects dependencies for a file watcher. */
   onInclude?: (absolutePath: string, fromPath: string) => void;
 }
 
@@ -175,10 +112,7 @@ const DEFAULT_MAX_INCLUDES = 1000;
 const DEFAULT_MAX_OUTPUT_LENGTH = 10_000_000;
 const DEFAULT_EXTENSIONS: readonly string[] = [".md", ".mdoc", ".markdown"];
 
-/**
- * Expand `{% include "path" %}` tags in Markdown source text, synchronously.
- * Returns the expanded text with LF line endings.
- */
+/** Expands `{% include "path" %}` tags in Markdown text. Returns it with LF line endings. */
 export function resolveIncludes(source: string, options: ResolveIncludesOptions): string {
   const session = createSession("resolveIncludes", source, options);
   const read = options.readFile ?? ((file: string) => fs.readFileSync(file, "utf8"));
@@ -200,10 +134,7 @@ export function resolveIncludes(source: string, options: ResolveIncludesOptions)
   return step.value;
 }
 
-/**
- * Expand `{% include "path" %}` tags in Markdown source text, reading files
- * asynchronously. Same behaviour as `resolveIncludes`.
- */
+/** `resolveIncludes`, reading files asynchronously. */
 export async function resolveIncludesAsync(
   source: string,
   options: ResolveIncludesAsyncOptions,
@@ -228,9 +159,7 @@ export async function resolveIncludesAsync(
   return step.value;
 }
 
-// ---------------------------------------------------------------------------
 // Options
-// ---------------------------------------------------------------------------
 
 type IoRequest = { op: "read" | "realpath"; path: string };
 type IoResult = { ok: true; value: unknown } | { ok: false; error: unknown };
@@ -255,11 +184,7 @@ interface IncludeSite {
 
 /** Where the lines of one file (or of `onError`'s replacement text) go in the result. */
 interface Sink {
-  /**
-   * Text before each non-empty line: the prefixes of the include tags above,
-   * outermost first. All but the outermost have their tabs expanded, since
-   * they no longer start at column 0. Empty when the lines go in unchanged.
-   */
+  /** Prefixes of the include tags above, outermost first; the inner ones have their tabs expanded. */
   prefix: readonly string[];
   prefixLength: number;
   /** What an empty line becomes: the prefixes, the innermost cut after its last `>`. */
@@ -267,11 +192,7 @@ interface Sink {
   emptyLineLength: number;
   /** The include the lines come from; undefined for the entry, whose text is counted up front. */
   site: IncludeSite | undefined;
-  /**
-   * An included file loses its trailing blank lines, so its blank lines wait
-   * here (text and text start) until a non-blank line follows. Null for text
-   * whose blank lines are kept.
-   */
+  /** Blank lines wait here until a line follows, since an included file loses its trailing ones. */
   blanks: Array<[string, number]> | null;
 }
 
@@ -374,9 +295,7 @@ function extensionsOption(api: string, value: unknown): readonly string[] | null
   );
 }
 
-// ---------------------------------------------------------------------------
-// Core (shared by both drivers)
-// ---------------------------------------------------------------------------
+// Core, shared by both drivers
 
 function* expandEntry(source: string, session: Session): Expansion<string> {
   const lines = toLines(source);
@@ -540,9 +459,7 @@ function hasAllowedExtension(file: string, session: Session): boolean {
   return session.extensions === null || session.extensions.indexOf(path.extname(file).toLowerCase()) !== -1;
 }
 
-// ---------------------------------------------------------------------------
 // Output
-// ---------------------------------------------------------------------------
 
 /** One file's lines from `start`, read by `BlockScanner`. */
 interface ScannedLines {
@@ -565,10 +482,6 @@ function scanLines(lines: readonly string[], start: number, findTags: boolean): 
   return { starts, tags, fence: scanner.fence };
 }
 
-/**
- * The sink for the content of an include tag whose prefix (indentation and
- * blockquote markers) is `prefix`, inside `parent`.
- */
 function childSink(parent: Sink, prefix: string, site: IncludeSite, trimBlanks: boolean): Sink {
   const sink: Sink = { ...parent, site, blanks: trimBlanks ? [] : null };
   if (prefix === "") return sink;
@@ -614,11 +527,7 @@ function emit(session: Session, sink: Sink, text: string, start: number): void {
   write(session, sink, text, start);
 }
 
-/**
- * Put the line under the sink's prefixes. The tabs before its own text become
- * spaces, so its container markers and indentation keep their width under the
- * prefix; the rest, such as code in a fence, is kept as written.
- */
+/** Expands the tabs before the line's own text, so its indentation keeps its width under the prefix. */
 function write(session: Session, sink: Sink, text: string, start: number): void {
   if (sink.site === undefined) {
     session.out.push(text);
@@ -630,13 +539,7 @@ function write(session: Session, sink: Sink, text: string, start: number): void 
   else if (sink.prefix.length === 0) length = text.length;
   else {
     head = expandTabs(text, start);
-    // Markdown reads one space (or one column of a tab) after `>` as part of
-    // the marker. So that a line keeps all of its indentation and code:
-    // - after a prefix ending in `>`, write that space before a line that
-    //   starts with whitespace;
-    // - a code line can start with a tab that gave part of its width as the
-    //   space after its own `>` (`>\tcode` in a fence). Under the prefix that
-    //   tab can shrink to one column and become the space, so write it out.
+    // Markdown reads the space after `>` as part of the marker, so the line needs one more to keep its own.
     const innermost = sink.prefix[sink.prefix.length - 1];
     if (innermost.endsWith(">") && isSpaceOrTab(head === "" ? text[start] : head[0])) head = " " + head;
     if (text[start] === "\t" && text[start - 1] === ">") head += " ";
@@ -657,22 +560,12 @@ function isSpaceOrTab(char: string | undefined): boolean {
   return char === " " || char === "\t";
 }
 
-// ---------------------------------------------------------------------------
-// Syntax
-//
-// Every pattern here runs on untrusted lines, so each is written to match in
-// linear time: no whitespace run can be split between two quantifiers, and no
-// pattern ends in `.*$`.
-// ---------------------------------------------------------------------------
+// Syntax: these patterns run on untrusted lines, so each must match in linear time.
 
 /** Blockquote markers and indentation before a tag, e.g. "  ", "> ", ">> ", " > >  ". */
 const QUOTE_PREFIX = /^(?:[ \t]*>)*[ \t]*/;
 
-/**
- * A block-level include tag after its prefix. Accepts `{% include "x" %}`,
- * `{% include "x" /%}`, `{% include file="x" %}` and
- * `{% include file="x" /%}`, with single or double quotes.
- */
+/** `{% include "x" %}` or `{% include file="x" /%}`, with single or double quotes. */
 const INCLUDE_TAG = /^\{%\s*include(?:\s+file\s*=\s*|\s*)(?:"([^"]*)"|'([^']*)')\s*(?:\/\s*)?%\}\s*$/;
 
 /** An include tag alone on its line. */
@@ -683,10 +576,7 @@ interface IncludeTag {
   target: string;
 }
 
-/**
- * An include tag alone on its line, after optional indentation or blockquote
- * markers (the prefix). A tag after a list marker is not matched.
- */
+/** An include tag alone on its line, after indentation or `>`. One after a list marker is not matched. */
 function matchIncludeTag(line: string): IncludeTag | null {
   if (line.indexOf("{%") === -1) return null;
   const prefix = QUOTE_PREFIX.exec(line)![0];
@@ -695,9 +585,7 @@ function matchIncludeTag(line: string): IncludeTag | null {
   return { prefix, target: match[1] ?? match[2] };
 }
 
-// ---------------------------------------------------------------------------
 // Text helpers
-// ---------------------------------------------------------------------------
 
 function normalizeNewlines(text: string): string {
   return text.replace(/\r\n?/g, "\n");
@@ -709,11 +597,7 @@ function toLines(text: string): string[] {
   return normalizeNewlines(withoutBom).split("\n");
 }
 
-/**
- * Index of the line after a leading YAML frontmatter block (same rule as
- * Markdoc: first line `---`, closed by the next `---` line, surrounding
- * whitespace ignored). 0 when there is none.
- */
+/** Index of the line after the YAML frontmatter, by Markdoc's rule. 0 when there is none. */
 function frontmatterEnd(lines: readonly string[]): number {
   if (lines.length === 0 || lines[0].trim() !== "---") return 0;
   for (let close = 1; close < lines.length; close++) {
@@ -740,9 +624,7 @@ function trimTrailingBlankLines(lines: string[]): string[] {
   return lines.slice(0, end);
 }
 
-// ---------------------------------------------------------------------------
 // Errors
-// ---------------------------------------------------------------------------
 
 function isMissing(error: unknown): boolean {
   const code = (error as { code?: unknown } | null)?.code;

@@ -12,11 +12,7 @@ import { untrustedPreset } from '../preset';
 import type { MdProps } from '../types';
 import { asRegistry } from './asRegistry';
 
-// A model writes a `vaneui` fence a few characters at a time. Until its closing line arrives the
-// YAML is cut off anywhere: an open quote, a key without its value, a chart without its data,
-// half of the closing fence. None of that is an error yet, so MdStream must not show one: an
-// error card that comes and goes makes the answer jump, and swapping the components for the card
-// unmounts them, which closes an AccordionItem the reader opened and drops its focus.
+// Streamed YAML is cut off anywhere. An error card would flash and unmount what the reader opened.
 
 const fence = (yaml: string, language = 'vaneui') => ['```' + language, yaml, '```'].join('\n');
 
@@ -77,8 +73,7 @@ const documents: Array<[string, string, Partial<MdProps>?]> = [
   ['after frontmatter', `---\ntitle: Answer\n---\n\n# {% $markdoc.frontmatter.title %}\n\n${fence('Card:\n  - Text: "Body text."')}\n\nAfter.`],
   ['with CRLF line endings', `Intro.\r\n\r\n${fence('Card:\n  - Text: "Body text."\n  - Text: More.').replace(/\n/g, '\r\n')}\r\n\r\nAfter.`],
   [
-    // `as`, the new name of `tag`: `art` on the way to `article` is no element, and `Text as:` sets the
-    // flag `as`, which names none either.
+    // `art` on the way to `article` names no element.
     'elements named with as, on components that render them',
     `Intro.\n\n${fence('Card:\n  as: article\n  children:\n    - Title:\n        as: h2\n        text: Welcome\n    - Text as: Everything you need.')}\n\nOutro.`,
     { components: asRegistry },
@@ -112,11 +107,7 @@ const rawParser = (raw: string) => parse(raw) as Record<string, unknown>;
 /** Container markers and indentation before a line of a fence in a list item or a quote. */
 const LINE_PREFIX = /^[ \t>]*/;
 
-/**
- * Where the YAML of each `vaneui` fence of `content` runs: from the start of the line after the
- * opening line to the first character of the closing marker (the end of `content` when the fence
- * never closes). A stream cut anywhere in between ends inside that fence.
- */
+/** From the line after the opening line to the closing marker. */
 const fenceBodies = (content: string): Array<{ start: number; end: number }> => {
   const lines: Array<{ text: string; at: number }> = [];
   const pattern = /([^\r\n]*)(\r\n?|\n|$)/g;
@@ -144,11 +135,7 @@ const fenceBodies = (content: string): Array<{ start: number; end: number }> => 
   return bodies;
 };
 
-/**
- * The key a stream cut at this point is still writing: the last line of the fence, without its
- * container markers, indentation and list markers, while it has no colon yet. `- Text succ` may
- * still become `- Text success:`, a component, so its words are not content yet.
- */
+/** A last line without a colon may still become a key: `- Text succ`, then `- Text success:`. */
 const keyBeingWritten = (source: string): string | undefined => {
   const line = source.slice(Math.max(source.lastIndexOf('\n'), source.lastIndexOf('\r')) + 1);
   const words = line.replace(LINE_PREFIX, '').replace(/^(?:-(?:[ \t]+|$))+/, '').trim();
@@ -163,10 +150,7 @@ const textNodes = (root: HTMLElement): string[] => {
   return texts;
 };
 
-/**
- * A chart draws its axis labels from all of its data, so its text is rewritten as rows arrive.
- * Every other fence here only adds text while it streams.
- */
+/** A chart draws its axis labels again as rows arrive. Every other fence only adds text. */
 const REDRAWS_ITS_TEXT = new Set(['a chart in a card']);
 
 describe('MdStream while a vaneui fence streams', () => {
@@ -183,11 +167,7 @@ describe('MdStream while a vaneui fence streams', () => {
     sameDom(container, render(<Md content={content} {...props} />).container);
   });
 
-  // While the last line of an open fence has no colon, its words may still become a key: `- T`,
-  // `- Ti`, ... `- Text success` turns into the component `Text success:` once the colon arrives,
-  // and `hr` under `Button:` into the prop `href:`. Shown as text, they flashed inside the parent
-  // component and went away again. A key is written on one line, so once a line break follows the
-  // words they are content (a bare string in a list, a value on a line of its own), and they stay.
+  // A half-written key flashed as text inside its parent. After a line break the words are content.
   describe.each([
     ['parseYamlFrontmatter', parseYamlFrontmatter],
     ['a parser that returns the YAML value as it is', rawParser],
@@ -212,8 +192,7 @@ describe('MdStream while a vaneui fence streams', () => {
         }
         expect(keysShown).toEqual([]);
         if (!REDRAWS_ITS_TEXT.has(name)) {
-          // From its opening line to its closing marker the fence only adds text: what it showed is
-          // part of what it shows once all of its YAML has arrived.
+          // What the fence showed must stay part of what it shows at the end.
           const goneAgain: Array<[number, string, string]> = [];
           for (const body of bodies) {
             for (let end = body.start; end <= body.end; end++) {
@@ -239,8 +218,7 @@ describe('MdStream while a vaneui fence streams', () => {
       // Before its opening line ends, the fence is Markdown that <Md> renders the same way.
       if (end >= start) shown.add(container.textContent ?? '');
     }
-    // `Card prim` at the top, then `T`, `Te`, `Tex`, `Text` in the card: none of it is content.
-    // Only the value of `Text`, or a part of it while it arrives, is.
+    // `T`, `Te` and `Tex` on the way to `Text` are no content; only its value is.
     expect([...shown].filter((text) => !['', 'H', 'Hi'].includes(text))).toEqual([]);
     expect(container.querySelector('.vane-card')).toHaveTextContent('Hi');
   });
@@ -250,9 +228,7 @@ describe('MdStream while a vaneui fence streams', () => {
     ['in a list item', (yaml: string) => `1. Step one:\n\n   ${nest(fence(yaml), '   ')}\n\n2. Step two.`],
     ['in a quote', (yaml: string) => `> ${nest(fence(yaml), '> ')}\n\nAfter.`],
   ])('a bare string is text once a line break follows it, and stays, %s', (_where, place) => {
-    // `- Plain words here` could still become `- Plain words here:` until its line ends; after
-    // that it is a string in the card's list, as in <Md>. The same holds for a string on a line of
-    // its own under a key (`Badge success:` then `Live now`).
+    // After its line ends, the words are a string in the list, as in <Md>.
     const content = place(`${BARE_STRINGS}\n  - Badge success:\n      Live now`);
     const lineEnds = (words: string) => content.indexOf(`${words}\n`) + words.length + 1;
     const expected = ['Plain words here', 'Welcome', 'The end', 'Live now'];

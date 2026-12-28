@@ -9,22 +9,13 @@ on:
 permissions:
   contents: read
 
-# One stable publish at a time. A run in progress is never cancelled: stopping between
-# `npm publish` and the tag step would leave a version on npm with no tag.
+# Never cancelled: stopping between `npm publish` and the tag step would leave a version with no tag.
 concurrency:
   group: publish-stable
   cancel-in-progress: false
 
 jobs:
-  # A stable release ships only code the read-only reviewer passed (.claude/agents/reviewer.md):
-  # .claude/reviews/<version>.md with "Verdict: pass", a range from the previous release, the
-  # commit it read, and nothing but release files changed after that commit. This job runs before
-  # anything of the release commit does (no install, test or build), with Node and git alone and
-  # no write permission. It runs scripts/check-review.mjs only when that file is the same here
-  # as in the reviewed commit, so a release commit cannot change the check it is checked by.
-  # npm is asked from an empty folder, with the public registry named on the command line for the
-  # package's scope too: a project .npmrc (a scoped `@vaneui:registry` beats `--registry`) cannot
-  # redirect the question whether this version is already out.
+  # Runs before any code of the release commit, so that commit cannot change the check it is checked by.
   review:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -49,6 +40,7 @@ jobs:
         run: |
           VERSION=$(node -p "require('./package.json').version")
           PACKAGE_NAME=$(node -p "require('./package.json').name")
+          # A project .npmrc could answer "already published" from another registry and skip the review.
           if [ "$(cd "$(mktemp -d)" && npm view --registry=https://registry.npmjs.org/ --@vaneui:registry=https://registry.npmjs.org/ "$PACKAGE_NAME@$VERSION" version 2>/dev/null || true)" = "$VERSION" ]; then
             echo "Version $VERSION is already published: nothing to review."
             exit 0
@@ -124,8 +116,7 @@ jobs:
         run: |
           VERSION=$(node -p "require('./package.json').version")
           PACKAGE_NAME=$(node -p "require('./package.json').name")
-          # Ask for this exact version: comparing with `latest` misses a version that was
-          # published and then superseded.
+          # `latest` would miss a version that was published and then superseded.
           PUBLISHED_VERSION=$(npm view "$PACKAGE_NAME@$VERSION" version 2>/dev/null || true)
           echo "Local version: $VERSION"
           echo "version=$VERSION" >> $GITHUB_OUTPUT
@@ -161,9 +152,7 @@ jobs:
         if: steps.check_version.outputs.should_publish == 'true'
         run: npm pack --dry-run
 
-      # The exports map targets must exist (publint) and the shipped types must resolve
-      # under every TypeScript moduleResolution mode (attw). Both tools are pinned
-      # devDependencies: this job holds the npm publish token.
+      # publint and attw are pinned exactly in package.json: this job holds the npm publish token.
       - name: Validate Package Exports and Types
         if: steps.check_version.outputs.should_publish == 'true'
         run: npm run check:package
@@ -172,10 +161,7 @@ jobs:
         if: steps.check_version.outputs.should_publish == 'true'
         run: npm publish --access public
 
-      # Tag the published commit and create a GitHub release so every npm version maps
-      # to a commit. Both steps key on what is missing, not on whether this run
-      # published: if a publish succeeded and the tag step failed, the re-run finds the
-      # version on npm, skips the publish and still creates the tag and the release.
+      # Both steps check what is missing, so a re-run after a failed tag step still creates the tag and the release.
       - name: Check Git Tag and GitHub Release
         id: check_release
         env:
@@ -198,9 +184,7 @@ jobs:
         run: |
           VERSION=${{ steps.check_version.outputs.version }}
           PACKAGE_NAME=${{ steps.check_version.outputs.package }}
-          # Tag the commit npm recorded for this version. That is this commit, unless a
-          # later push to prod left the version unchanged; right after a publish the
-          # registry may not answer yet, and then this commit is the published one.
+          # The commit npm recorded; right after a publish the registry may not know it yet, and then it is this one.
           TARGET=$(npm view "$PACKAGE_NAME@$VERSION" gitHead 2>/dev/null || true)
           TARGET="${TARGET:-$GITHUB_SHA}"
           if [ "$TARGET" != "$GITHUB_SHA" ]; then

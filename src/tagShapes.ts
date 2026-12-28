@@ -1,35 +1,10 @@
 import React from "react";
 
-/**
- * Data that only looks like a Markdoc tag, made inert before React renders it. Internal: no entry
- * exports this module.
- *
- * Markdoc's React renderer takes any object whose `$$mdtype` is `"Tag"` for a tag (`Tag.isTag`): it
- * creates an element named by the object's `name`, with its `attributes` as props and its `children`
- * rendered the same way, and it does the same for such an object anywhere inside an attribute value.
- * The value of a variable reaches the transformed tree unchanged: `$markdoc.frontmatter` (YAML parsed
- * by `parseYamlFrontmatter`, or the `frontmatter` prop), a `config.variables` or preset value, a
- * partial's `variables`, what a function returns. So a frontmatter value
- * `{$$mdtype: Tag, name: script, children: ["alert(1)"]}` read with `{% $markdoc.frontmatter.x %}`
- * wrote `<script>alert(1)</script>` into the server HTML, with `untrustedPreset` and
- * `strictSanitizePolicy` too, a `dangerouslySetInnerHTML` or `on*` attribute reached the DOM, and a
- * bad `name` or `children` threw, so the whole document rendered nothing. Markdoc's own attribute
- * literals drop a `$$mdtype` key, so only data carries one.
- *
- * A real tag is an instance of a class: the `Tag` of Markdoc, of any copy of it (an app can load the
- * CommonJS and the ES module build, or two versions, so `instanceof` would refuse one of them), or of
- * a class an app derives from it. No YAML, JSON or Markdown value is one. Any other object Markdoc
- * would take for a tag is data, and stands as an empty map, which renders as nothing, like any other
- * map: as a child it is dropped (`renderTree`), as an attribute of a built-in renderer it is dropped
- * (`writableProps`), and an app's own component gets a map, never an element. Inside the props of a
- * React element (one a `transform` hook puts in an attribute, to hand rendered content to an app's
- * component) it stands as `null`, which React renders as nothing wherever the element's component
- * puts it.
- */
+/** Markdoc renders any object with `$$mdtype: "Tag"` as an element, so frontmatter could inject a `<script>`. */
 
 /** Nesting past which the quick check hands the value to the full walk, which keeps its own stack and finds cycles. */
 const CHECK_DEPTH = 500;
-/** Objects the quick check reads before it hands the value to the full walk, which reads an object reached twice once. */
+/** Objects the quick check reads before it hands the value to the full walk. */
 const CHECK_BUDGET = 1_000_000;
 
 /** What the walk returns for a value it has to walk into first. */
@@ -46,21 +21,13 @@ export interface ElementLike {
   readonly props: Record<string, unknown>;
 }
 
-/**
- * Whether `value` is a React element, of any copy of React: an object whose `$$typeof` is React's
- * element symbol (`Symbol.for`, so every copy shares it). No YAML, JSON or Markdown value carries a
- * symbol.
- */
+/** A symbol marks an element, and no YAML, JSON or Markdown value carries one. */
 export function isReactElement(value: object): value is ElementLike {
   const marker: unknown = (value as { $$typeof?: unknown }).$$typeof;
   return typeof marker === "symbol" && ELEMENT_TYPES.has(marker);
 }
 
-/**
- * The props of an element a walk reads: its own enumerable props but `ref`, which holds the
- * element's ref (a ref object's `current` is a DOM node or an instance, never rendered data).
- * React 19 keeps the ref among the props, React 18 next to them.
- */
+/** Leaves out `ref`: it holds a DOM node or an instance, never rendered data. */
 export function elementPropKeys(element: ElementLike): string[] {
   return Object.keys(element.props).filter((key) => key !== "ref");
 }
@@ -83,12 +50,7 @@ interface Frame {
   changed: boolean;
 }
 
-/**
- * Whether `value`, which Markdoc takes for a tag, is a real one: an instance of a class, read from
- * the prototype's own `constructor` (a function whose own `prototype` is that prototype). A map, a map
- * without a prototype, or one whose prototype is another map (`__proto__` set by a copy that assigns
- * keys) is not, whatever keys it inherits.
- */
+/** A real tag is an instance of a class. `instanceof` would refuse the tags of a second copy of Markdoc. */
 function isTagInstance(value: object): boolean {
   const proto: unknown = Object.getPrototypeOf(value);
   if (proto === null || proto === Object.prototype) return false;
@@ -96,11 +58,7 @@ function isTagInstance(value: object): boolean {
   return typeof constructor === "function" && Object.getOwnPropertyDescriptor(constructor, "prototype")?.value === proto;
 }
 
-/**
- * The element again, with the props the walk changed: the same type, key and ref (and, under React's
- * development build, owner), through `cloneElement`. Changed children are passed one by one, as JSX
- * passes them, so React asks for no keys it did not ask for before.
- */
+/** Passes changed children one by one, as JSX does, so React asks for no keys. */
 function rebuildElement(frame: Frame): object {
   const element = frame.source as ElementLike;
   const config: Record<string, unknown> = {};
@@ -115,7 +73,7 @@ function rebuildElement(frame: Frame): object {
   return children === undefined ? clone(element, config) : clone(element, config, ...children);
 }
 
-/** A copy of an object a walk changed: the same prototype, the same keys, each defined as its own (a `__proto__` key stays a key). */
+/** Keeps the prototype, and defines each key, so `__proto__` stays a key. */
 function copyOf(frame: Frame): object {
   if (frame.keys === undefined) return frame.values;
   if (frame.element) return rebuildElement(frame);
@@ -126,36 +84,12 @@ function copyOf(frame: Frame): object {
   return copy;
 }
 
-/**
- * The transformed tree (or any value in it) with every object that only looks like a tag replaced
- * by an empty map (by `null` inside a React element's props), at any depth: among the children of a
- * tag, in an attribute value, inside a list or a map, in the props of a React element. Real tags are
- * walked through their `attributes` and `children`; React elements through their props, as the
- * renderer reads them (an element that changes is made again with its type, key and ref); lists, maps
- * and other objects through their own enumerable keys, as Markdoc's renderer reads them; React's
- * other objects (a component given as `tag`, a portal) and functions are left as they are. Data that
- * holds itself (a YAML alias, a hook that puts a tag inside itself) is cut where it comes back, as
- * `undefined`, so neither the renderer nor a `transform` hook walking the tree loops until the stack
- * overflows.
- *
- * A quick read-only check (`holdsTagShape`) comes first, and a tree it finds nothing in comes back
- * as it is: the full walk (`replaceTagShapes`) runs only for a tree that holds a tag shape, data
- * nested deeper than `CHECK_DEPTH` (data that holds itself always is) or more than `CHECK_BUDGET`
- * objects. The full walk keeps its own stack, so data nested thousands deep does not overflow it,
- * and it walks an object reached twice once. Nothing given is changed: an object with something to
- * replace is copied (with its prototype), and one without is kept as it is.
- */
+/** Replaces every object that only looks like a tag, at any depth. Returns `root` when it finds none. */
 export function withoutTagShapes<T>(root: T): T {
   return holdsTagShape(root, 0, { left: CHECK_BUDGET, proto: undefined }) ? replaceTagShapes(root) : root;
 }
 
-/**
- * Whether the full walk has anything to do: `value` holds an object that only looks like a tag, or
- * is nested deeper than `CHECK_DEPTH` (data that holds itself always is), or holds more objects than
- * the budget. Reads the value as the full walk does and changes nothing; most trees hold no tag
- * shape, and this check reads them several times faster than the full walk, which keeps a frame,
- * a stack entry and a map entry for every object.
- */
+/** A quick read-only check, true also for data too deep or too large for it to read. */
 function holdsTagShape(value: unknown, depth: number, state: { left: number; proto: unknown }): boolean {
   if (typeof value !== "object" || value === null) return false;
   if (depth > CHECK_DEPTH || --state.left < 0) return true;
@@ -186,8 +120,7 @@ function holdsTagShape(value: unknown, depth: number, state: { left: number; pro
 
 /** `withoutTagShapes`, without the quick check: walks every object once, on a stack of its own. */
 function replaceTagShapes<T>(root: T): T {
-  // An object walked inside a React element's props and outside them can come out different, so each
-  // place keeps its own results.
+  // The result differs inside a React element's props, so each place keeps its own.
   const done: [Map<object, unknown>, Map<object, unknown>] = [new Map(), new Map()];
   const onPath = new Set<object>();
   const stack: Frame[] = [];

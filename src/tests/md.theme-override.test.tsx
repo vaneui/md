@@ -121,8 +121,7 @@ describe('Md Component - ThemeOverride Tests', () => {
     it('should handle themeOverride with rerender', () => {
       const content = '# Dynamic Override';
 
-      // ThemeProvider memoizes on the override's function identity, so a new
-      // mode must come as a new function reference (as an inline closure would)
+      // ThemeProvider caches by the function's identity, so a new mode needs a new function
       const makeOverride = (mode: string) => (theme: ThemeProps): ThemeProps => {
         theme.title.defaults = {
           ...theme.title.defaults,

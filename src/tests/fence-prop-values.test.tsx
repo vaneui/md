@@ -26,17 +26,7 @@ import {
   type TextlessPropPayload,
 } from './fencePayloads';
 
-// A `vaneui` fence's props come from YAML, and at the floor (no sanitize policy) every prop the
-// floor does not drop reaches the component, because an app's own registry components take props
-// this package cannot know. A default registry component puts most of them on its element, and
-// React writes an attribute's value as `'' + value`. A map whose own `toString` is not a function
-// (`title: {toString: 1}`), or a list holding one, cannot be turned into text: React threw "Cannot
-// convert object to primitive value" on the server and in a client render, so the whole document
-// rendered nothing. The same value as a fence's `id` made the key `renderSpec` builds from it
-// throw, and the fence rendered as a `vaneui spec parse error` card with its YAML, at the untrusted
-// level too (which drops such values from the props already). Such a prop is dropped: the
-// component renders as it does without it, and so does the rest of the document. A map or a list
-// that can be turned into text still reaches an app's own component as it is given.
+// React throws on an attribute value that cannot become text, which stopped the whole document.
 
 /** Fails the test on a `console.error`, which is how React reports a value it cannot write. */
 const failOnConsoleError = (): void => {
@@ -119,10 +109,7 @@ describe.each(LEVELS)('a vaneui fence prop whose value cannot be turned into tex
   });
 });
 
-// A fence `id` is the React key of its element too (`renderSpec`), and a `ComponentSpec` id is a
-// string or a number. A map or a list there was made text for the key (`[object Object]`, `1,2`), so
-// two siblings with map ids had the same key, which React reports as an error, and at the floor the
-// text was written as the element's id.
+// The id is the React key too, so two maps as ids gave two siblings the same key.
 
 describe.each(LEVELS)('a vaneui fence id that is not a string or a number, at %s', (_level, levelProps) => {
   failOnConsoleError();
@@ -314,20 +301,12 @@ describe('sanitizeSpecProps and renderSpec at the floor', () => {
   });
 });
 
-// While a model writes the fence, MdStream renders each step's YAML as it stands (the tag it keeps
-// for an open fence parses to a map). A value that cannot be text arrives in the middle of the
-// fence and stays to its end, so each step after it rendered nothing (or the parse error card for
-// an `id`).
+// The value arrives in the middle of a stream, so every later step held it.
 
 /** A parser that returns the YAML value as it is (see stream-fence.test.tsx). */
 const rawParser = (raw: string) => parse(raw) as Record<string, unknown>;
 
-/**
- * Whether two rendered documents are the same DOM, as `sameDom` in stream-fence.test.tsx reads
- * them: the same elements, text and attribute values, ids from `useId` aside, in any attribute
- * order. A prop that arrives in the middle of a stream is written after the attributes its
- * element was created with, so the markup of a streamed element can list them in another order.
- */
+/** Ids from `useId` and the order of the attributes may differ. */
 const sameDom = (received: HTMLElement, expected: HTMLElement): void => {
   const normalized = (root: HTMLElement) => {
     const copy = root.cloneNode(true) as HTMLElement;
@@ -340,7 +319,6 @@ const sameDom = (received: HTMLElement, expected: HTMLElement): void => {
   if (!a.isEqualNode(b)) expect(a.innerHTML).toBe(b.innerHTML);
 };
 
-/** A client render of `<Md>`, checked like `clientHtml` (the paragraph after the fence, no error card), still mounted. */
 const clientDom = (element: React.ReactElement): HTMLElement => {
   const { container } = render(element);
   expect(container.textContent).toContain('After the fence.');
@@ -378,12 +356,7 @@ describe('MdStream, a vaneui fence streamed one character at a time, with props 
   });
 });
 
-// A prop a component renders as content, not only as an attribute: `ListItem` draws its `icon` in
-// front of the item's text, and `Blockquote` writes its `cite` under the quote. At the floor a map
-// passes (it can be text), and React threw "Objects are not valid as a React child" on it, so the
-// whole document rendered nothing; a list holding a map, at any depth, too. The untrusted level
-// drops both props already (they are no known props). Such a value is dropped: the item keeps its
-// text and its list marker, the quote its text, and the rest of the document renders.
+// React throws on a map in a prop the component renders as a child.
 
 const CHILD_CASES = CHILD_PROP_PAYLOADS.flatMap((payload) =>
   NODELESS_VALUES.map(([kind, value]) => [payload.name, kind, payload, value] as const),
@@ -455,12 +428,7 @@ describe('sanitizeSpecProps and renderSpec at the floor, with a ListItem icon th
   });
 });
 
-// Every `@vaneui/ui` component spreads its props over the theme it renders with. A fence prop named
-// `theme` replaced that theme, and the component called a method on it: any value YAML can hold
-// (`theme: dark`, `theme: 1`, `theme: null`, a map, a list) threw `theme.getComponentConfig is not a
-// function`, on each of the 36 components of `defaultRegistry`, and the whole document rendered
-// nothing. On those components such a prop is dropped. An app's own registry component, which may
-// take a `theme` prop of its own, still gets it as given.
+// The component rendered through the fence's `theme` and threw. An app's own component keeps the prop.
 
 describe.each(LEVELS)('a vaneui fence prop named theme on a component of defaultRegistry, at %s', (_level, levelProps) => {
   failOnConsoleError();
@@ -564,13 +532,7 @@ describe('MdStream, a vaneui fence streamed one character at a time, with an ico
   });
 });
 
-// `as` is the new name of the `tag` prop in the next minor of `@vaneui/ui`. A `tag` that names no element, or
-// none a fence may use, is dropped at every level, whatever its type; an `as` was passed on at the
-// floor. A component that renders its `as` (`asRegistry`) threw "Element type is invalid" on a
-// number, a boolean, a map or a list, and the browser refused a name with a space in it, so the whole
-// document rendered nothing. It is dropped like the same `tag`: the component renders the element it
-// renders without it, or the one its own `tag` names. The installed `@vaneui/ui` does not know `as` and
-// writes it as an attribute: there it leaves nothing on the element.
+// `as` is checked like `tag`, whose new name it is.
 
 const AS_CASES = AS_PROP_PAYLOADS.flatMap((payload) =>
   NOT_AN_ELEMENT_VALUES.map(([kind, value]) => [payload.name, kind, payload, value] as const),

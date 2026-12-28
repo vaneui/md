@@ -23,5 +23,7 @@ no test looked there. A line that does not apply is skipped with the reason.
 - **Colour.** A shipped colour set (a highlighter theme) has its WCAG ratio computed in Jest.
 - **Browser.** A change to how code, tables, fences, lists or quotes render is checked on vaneui.com
   at 1280 to 320px in light and dark (the audit in `CLAUDE.md`).
+- **Comments.** One line of 120 characters at most, saying why, and only where the code cannot
+  (`npm run check:comments`). No history and no retelling of the code or the test name.
 - **README.** A new documented fence shape has a README example, which `readme-fences.test.tsx`
   renders.

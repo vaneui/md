@@ -3,15 +3,7 @@ import commonjs from '@rollup/plugin-commonjs';
 import typescript from 'rollup-plugin-typescript2';
 import peerDepsExternal from 'rollup-plugin-peer-deps-external';
 
-/**
- * rollup-plugin-typescript2 writes a declaration file for every module under
- * src. Internal modules and the tests are not part of the public types, so
- * theirs are left out of dist: no public declaration imports them, and a file
- * that declares `specError` or the fence check would only widen what the
- * package seems to offer (`src/tests/public-api.test.ts` checks that every
- * declaration file in dist is reached from an entry). An internal module
- * added later goes in this list.
- */
+/** Internal modules and tests, whose declaration files stay out of dist. Add a new internal module here. */
 const privateDeclarations =
   /^(?:attributeValue|include-paths|include-blocks|trimNewlines|setupTests|fenceCheck|specComponent|specError|styleMap|tagShapes|tags|tokenizer)\.d\.ts$|^tests\//;
 
@@ -24,12 +16,7 @@ const dropPrivateDeclarations = () => ({
   }
 });
 
-/**
- * Markdoc is a dependency, so the installed copy is the one that runs: it is
- * never bundled, and a consumer can update it on its own. The source reads it
- * only through its default export, because Node cannot import names from
- * Markdoc's CommonJS build (`scripts/check-dist.mjs` loads every entry).
- */
+/** Never bundled, so a consumer can update Markdoc on its own. */
 const external = ['@markdoc/markdoc'];
 
 const plugins = () => [
@@ -113,9 +100,7 @@ export default [
     plugins: plugins()
   },
   {
-    // The charts of @vaneui/charts for vaneui fences (`@vaneui/md/charts`). @vaneui/charts is an
-    // optional peer dependency and stays external; no context or hooks, so this subpath is
-    // server-safe like the registry.
+    // @vaneui/charts is an optional peer dependency and stays external.
     input: 'src/charts.tsx',
     external,
     output: [
@@ -135,11 +120,7 @@ export default [
     plugins: plugins()
   },
   {
-    // Pure spec transforms (renderSpec / expandShorthand / collapseShorthand /
-    // sanitizeSpecProps). `specError`, which only MdStream uses, lives in
-    // src/specError.ts, which this entry does not export. No createContext,
-    // so this subpath is safe to import from a React Server Component /
-    // server-only module.
+    // No createContext here, so a React Server Component can import it.
     input: 'src/spec.ts',
     external,
     output: [
@@ -159,8 +140,7 @@ export default [
     plugins: plugins()
   },
   {
-    // Node-only load-time include expansion. Node built-ins stay external so
-    // the shared `resolve({ browser: true })` plugin never tries to shim them.
+    // Node built-ins stay external, so `resolve({ browser: true })` does not shim them.
     input: 'src/include.ts',
     external: [...external, 'node:fs', 'node:fs/promises', 'node:path', 'fs', 'fs/promises', 'path'],
     output: [

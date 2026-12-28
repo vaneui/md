@@ -14,20 +14,7 @@ import { PLAIN_DATA_YAML, TAG_SHAPE_PAYLOADS } from './fencePayloads';
 import { runWithTimeout } from './runWithTimeout';
 import { FORBIDDEN_SELECTOR, PARTIALS, clientHtml, failOnConsoleError, sameDom, serverHtml, sitesDocument } from './variableSites';
 
-// Markdoc's React renderer takes any object whose `$$mdtype` is "Tag" for a tag, and the value of
-// a variable reaches it unchanged (see `TAG_SHAPE_PAYLOADS` in fencePayloads.ts). Data that only
-// looks like a tag is plain data: it renders as nothing, like any other map, wherever the Markdown
-// reads it (inline, on its own line, in a heading, a list item, a table cell, link text, bold text,
-// a quote, a condition, a function's result, an attribute value, a partial's `variables`), from
-// wherever it comes (a YAML frontmatter, the `frontmatter` prop, `config.variables`, a preset's
-// `variables`), also inside a list or a map, at every level of trust, through `<Md>`, the client
-// `Md` and `MdStream`, in client and server markup. No forbidden element or attribute appears, and
-// the rest of the document renders. Each check compares the document with the same document in
-// which the payload is ordinary plain data (`PLAIN_DATA_YAML`).
-//
-// Real tags keep rendering: `Markdoc.Tag` instances that the package, a tag's or node's own
-// `transform`, or a `transform` hook builds, also with another copy of Markdoc (an app and the
-// package can load two: the CommonJS and the ES module build, or two versions).
+// Each check compares the page with the same page holding ordinary data in place of the shape.
 
 type Renderer = [name: string, renderMd: (props: MdProps) => React.ReactElement];
 
@@ -248,10 +235,7 @@ describe('data that looks like a Markdoc tag, streamed one character at a time',
   );
 });
 
-// An app's own tag whose component shows an attribute it is given as a React node (a string or an
-// element): Markdoc's renderer turns a tag in an attribute value into an element, which is how a
-// tag's `transform` passes rendered content to its component. Data that only looks like a tag is
-// not turned into one there either.
+// Markdoc turns a real tag in an attribute into an element, which is how a tag passes rendered content.
 
 /** Shows `title`, and each entry of `items`, when it is text or a React element. */
 const Note: React.FC<{ title?: unknown; items?: unknown; children?: React.ReactNode }> = ({ title, items, children }) => {
@@ -312,11 +296,7 @@ describe("data that looks like a Markdoc tag, as an attribute value of an app's 
   });
 });
 
-// The transform hooks the package ships, and an app's own built on `visit`, walk the tree the
-// document renders. Data that looks like a tag stopped them: `headingAnchors` read `children.length`
-// of a shape without children and called `children.some` on a string, `rewriteLinks` read `href`
-// of a shape without attributes, and a shape's text went into a heading's slug. They work as with
-// plain data.
+// The hooks walk the tree and broke on a shape without `children` or `attributes`.
 
 describe('data that looks like a Markdoc tag, under a transform hook', () => {
   failOnConsoleError();
@@ -446,23 +426,7 @@ describe('real Markdoc tags keep rendering', () => {
   });
 });
 
-// A `transform` hook can put a React element in an attribute of an app's own tag, to pass rendered
-// content to its component, and build that element around variable data. Markdoc's renderer walks
-// an attribute value all the way down, React elements included (it copies an element's own keys and
-// walks its `props`), so a tag shape inside such an element turned into an element again: with the
-// script payload as the child of a `span` in a Note's `title`, the server markup held
-// `<span><script>alert(1)</script></span>`. Data that only looks like a tag is plain data there
-// too: no forbidden element or attribute appears and the document renders, wherever the shape sits
-// in the element (its child, one element deeper, another prop of an app component's element, an
-// element in a list). Whether the element around it stays is not pinned.
-//
-// The same walk reads every own key of an element. Under React's development build an element a
-// hook builds while `<Md>` renders carries `_owner`, the fiber that renders `<Md>`, which leads back
-// to itself: in a client render Markdoc's renderer followed it until the stack overflowed, so the
-// whole document rendered nothing, a real element with real children too. And the copy of an
-// element with several children (`createElement('span', null, 'Real ', strong)`) holds them as a
-// list, which React warned about ("Each child in a list should have a unique key"). Real elements,
-// and real tags inside them, keep rendering, wherever the hook builds them, with no React warning.
+// Markdoc's renderer walks into React elements too, so a shape inside one became an element.
 
 describe('data that looks like a Markdoc tag, inside a React element a transform hook puts in an attribute', () => {
   failOnConsoleError();
@@ -473,10 +437,7 @@ describe('data that looks like a Markdoc tag, inside a React element a transform
   const content = '{% note %}\nBody\n{% /note %}\n\nThe end.';
   const config = noteConfig as MdProps['config'];
 
-  /**
-   * A hook that sets attributes of every Note: the ones `build` makes while `<Md>` renders (the hook
-   * runs then, as an app's hook does), or ones built before.
-   */
+  /** With a function the elements are built while `<Md>` renders, as an app's hook does. */
   const hook = (build: (() => Record<string, unknown>) | Record<string, unknown>): MdTransform => (tree) => {
     visit(tree, 'Note', (tag) => {
       Object.assign(tag.attributes, typeof build === 'function' ? build() : build);
@@ -498,7 +459,6 @@ describe('data that looks like a Markdoc tag, inside a React element a transform
     ['the child of a span in a list attribute', (value) => ({ items: [React.createElement('span', { key: 'shape' }, value as React.ReactNode), 'listed'] })],
   ];
 
-  /** Client and server markup of `<Md>` and the client `Md`, and `MdStream`: no forbidden element or attribute, the document renders. */
   const expectInertEverywhere = (transform: MdTransform) => {
     clientHtml(<Md config={config} content={content} transform={transform} />);
     serverHtml(<Md config={config} content={content} transform={transform} />);
@@ -591,9 +551,7 @@ describe('data that looks like a Markdoc tag, inside a React element a transform
   });
 });
 
-// The same walk, without a tag shape: Markdoc's renderer walks attribute data, and the value of a
-// variable as a child, all the way down. Data that holds itself (a YAML alias) overflowed the stack
-// there, and the whole document rendered nothing.
+// Markdoc's renderer walks data all the way down, so a cycle overflowed the stack.
 
 describe('variable data that holds itself (a YAML alias)', () => {
   failOnConsoleError();

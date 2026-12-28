@@ -119,11 +119,6 @@ describe('the code block card takes the highlighter background', () => {
   });
 });
 
-// A `style` reaches a code block from a `transform` hook, or from an app's own `fence` node that
-// lets the Markdown write one (```js {% style=... %}). The card keeps a map of CSS properties over
-// the highlighter's background, and drops anything else (see styleProps.ts): a string or a number
-// made React throw, and a list wrote `0:color: red` into the server markup and threw in a browser's
-// client render, so the document rendered nothing.
 describe('a style on a code block that is not a map is dropped, and the document renders', () => {
   browserStyleDeclarations();
 
@@ -186,7 +181,7 @@ describe('a style on a code block that is not a map is dropped, and the document
     ['MdStream', (props) => <MdStream {...props} />],
   ];
 
-  /** A map of CSS properties, and the declarations the card ends with: the fence's own style wins over the highlighter's background. */
+  /** The fence's own style wins over the highlighter's background. */
   const MAPS: Array<[string, Record<string, string>, (block: Block) => Record<string, string>]> = [
     ['a color', { color: 'red' }, (block) => ({ ...own(block), color: 'red' })],
     ['a background of its own', { backgroundColor: '#ff0000' }, () => ({ 'background-color': 'rgb(255, 0, 0)' })],

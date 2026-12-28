@@ -16,11 +16,7 @@ export function useMdStream(content: string): string[] {
 /** Nesting past which two values count as different, so data that refers to itself cannot loop. */
 const MAX_COMPARE_DEPTH = 200;
 
-/**
- * Whether two values render the same: arrays, plain objects and Markdoc tags
- * are equal when their contents are, anything else (functions, components,
- * React elements, class instances) only when it is the same object.
- */
+/** Compares lists, maps and Markdoc tags by content, anything else by identity. */
 function sameValue(a: unknown, b: unknown, depth = 0): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
@@ -77,8 +73,7 @@ function renderBlocks(
   // A document node without a renderer transforms to the list of its blocks.
   if (Array.isArray(tree)) return <>{tree.map(block)}</>;
   if (Markdoc.Tag.isTag(tree) && Array.isArray(tree.children)) {
-    // The renderer passes children that are not tags through unchanged, as Markdoc's does, so the
-    // wrapper element is created exactly as in `<Md>`, around the memoized blocks.
+    // The renderer passes children that are not tags through, so the wrapper is the same as in `<Md>`.
     const blocks = tree.children.map(block) as unknown as RenderableTreeNode[];
     return renderTree(new Markdoc.Tag(tree.name, tree.attributes, blocks), mdContext, components);
   }
@@ -93,11 +88,7 @@ const CONTAINER_PREFIX = /^[ \t>]*/;
 /** The YAML list markers at the start of a line (`- `, `- - `), or a dash that ends it. */
 const LIST_MARKERS = /^(?:-(?:[ \t]+|$))+/;
 
-/**
- * The last fence of the document when the source ends inside it: no closing line yet, and nothing
- * after it. Markdown leaves such a fence open to the end of the source, so while a model writes it
- * its content is cut off anywhere.
- */
+/** The document's last fence when the source ends inside it, so its content is cut off anywhere. */
 function openFence(ast: Node, source: string): Node | undefined {
   let last: Node | undefined;
   for (const node of ast.walk()) if (node.type === "fence") last = node;
@@ -107,8 +98,6 @@ function openFence(ast: Node, source: string): Node | undefined {
   const lines = source.split(/\r\n?|\n/);
   for (let line = end; line < lines.length; line++) if (!BLANK.test(lines[line])) return undefined;
   if (end - 1 > start) {
-    // The last line of the fence closes it when it is a marker of the opening character, at least
-    // as long, after the indentation and quote markers of its container.
     const opening = FENCE_MARKER.exec(lines[start] ?? "")?.[1];
     const closing = CLOSING_FENCE.exec((lines[end - 1] ?? "").replace(/^[ \t>]*/, ""))?.[1];
     if (opening && closing && closing[0] === opening[0] && closing.length >= opening.length) return undefined;
@@ -116,15 +105,7 @@ function openFence(ast: Node, source: string): Node | undefined {
   return last;
 }
 
-/**
- * Whether the last line of the source may still become a key: after its quote markers,
- * indentation and YAML list markers it has words but no colon yet. A model writes a key a few
- * characters at a time (`- T`, `- Tex`, `- Text succ`, then `- Text success:`, a component; `hr`
- * under `Button:`, then `href:`, a prop), and until the colon arrives YAML reads the words as a
- * string, which a component draws as text inside its parent. A key is written on one line, so
- * once a line break follows the words they are content (a string in a list, a value on a line of
- * its own) and render. Reads the last line alone, with patterns linear in its length.
- */
+/** Whether the last line may still become a key: `- Text succ` is a string to YAML until its colon arrives. */
 function writingKey(source: string): boolean {
   let lineStart = source.length;
   while (lineStart > 0 && source[lineStart - 1] !== "\n" && source[lineStart - 1] !== "\r") lineStart--;
@@ -164,7 +145,6 @@ function replaceAt(tree: RenderableTreeNodes, path: number[], replacement: Rende
   return new Markdoc.Tag(tag.name, tag.attributes, swap(tag.children as RenderableTreeNode[]));
 }
 
-/** Whether a fence's YAML renders without an error card: it parses to a map, and no component in it reports an error. */
 function fenceRenders(content: string, mdContext: MdRenderContext): boolean {
   let spec: unknown;
   try {
@@ -183,17 +163,7 @@ interface HeldFence {
   tag?: RenderableTreeNode;
 }
 
-/**
- * While a `vaneui` fence streams, its YAML is cut off at every few characters: an open quote, a
- * key without its value, a chart without its data, half of the closing line. Rendered as it is,
- * each of those was an error card with the raw YAML, so the answer jumped, and the card replaced
- * the components the fence had drawn, which unmounted them: an AccordionItem the reader had
- * opened closed and lost its focus. Until the closing line arrives, the fence keeps the last
- * content that rendered without an error, or renders nothing yet. It also keeps it while the last
- * line has words and no colon (`writingKey`): a key still being written showed as text inside its
- * parent and went away when its colon arrived. A closed fence renders as in `<Md>`, errors
- * included.
- */
+/** Keeps the last content that rendered while the fence is open, so no error card flashes or unmounts it. */
 function holdOpenFence(prepared: PreparedMd, mdContext: MdRenderContext, held: React.MutableRefObject<HeldFence | undefined>): RenderableTreeNodes {
   const open = mdContext.parseFrontmatter ? openFence(prepared.ast, prepared.source) : undefined;
   if (!open || open.attributes.language !== "vaneui") {
@@ -208,8 +178,6 @@ function holdOpenFence(prepared: PreparedMd, mdContext: MdRenderContext, held: R
   let tag: RenderableTreeNodes = prepared.tree;
   for (const index of path) tag = Array.isArray(tag) ? tag[index] : (tag as Tag).children[index];
   const content = Markdoc.Tag.isTag(tag) ? tag.attributes.content : undefined;
-  // `openFence` found only blank lines after the fence, so a last line that is not blank is the
-  // fence's own last line: one after the opening line when `end - 1 > start`.
   const keyInProgress = end - 1 > start && writingKey(prepared.source);
   if (!keyInProgress && typeof content === "string" && fenceRenders(content, mdContext)) {
     held.current.tag = tag as RenderableTreeNode;
@@ -218,14 +186,7 @@ function holdOpenFence(prepared: PreparedMd, mdContext: MdRenderContext, held: R
   return replaceAt(prepared.tree, path, held.current.tag);
 }
 
-/**
- * Streaming `<Md>`: renders growing Markdown as one document, so the output is
- * the same as `<Md>` for the same source. Every update parses and transforms
- * the whole source, and React renders again only the top-level blocks whose
- * transformed content changed. The one difference is a `vaneui` fence whose
- * closing line has not arrived yet: it shows the last content that rendered
- * without an error instead of an error card (see `holdOpenFence`).
- */
+/** `<Md>` for text that grows: the same output, but only the changed blocks render again. */
 export const MdStream: React.FC<MdProps> = (props) => {
   const inheritedTheme = React.useContext(RendererThemeContext);
   const prepared = prepareMd(props, inheritedTheme);
