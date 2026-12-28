@@ -97,7 +97,7 @@ export interface MdProps {
   components?: Record<string, React.ComponentType<any>>;
   /** Visual defaults per renderer: `{ mdCode: { primary: true } }`. Merged over `defaultRendererTheme`. */
   rendererTheme?: import("../rendererTheme").MdRendererTheme;
-  /** Highlights code blocks: `shikiHighlighter` from `@vaneui/md/shiki`, `prismHighlighter` from `/prism`. */
+  /** Highlights code blocks, synchronously: `shikiHighlighter` or `prismHighlighter`, or your own function. */
   highlight?: import("../renderContext").HighlightFn;
   /** Changes Markdoc's tree before it is rendered. Runs after the presets' transforms. */
   transform?: import("../transform").MdTransform;

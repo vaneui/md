@@ -1,4 +1,4 @@
-/** Finds fenced code line by line, as Markdoc reads it. The README lists where the two differ. */
+/** Finds fenced code line by line, as Markdoc reads it. The README says where the two differ. */
 
 const TAB_STOP = 4;
 
@@ -156,9 +156,11 @@ export class BlockScanner {
   private column = 0;
   /** Column where `text[pos]` starts. */
   private charColumn = 0;
-  /** The character's own column is smaller when the space after `>` was taken from a tab. */
+  /** Column where the innermost matched blockquote's content starts. */
   private quoteStart = 0;
+  /** Index of the character there. */
   private quoteIndex = 0;
+  /** That character's own column: smaller than `quoteStart` when `>` took its space from a tab. */
   private quoteCharColumn = 0;
   // The whitespace run around `pos`: `wsFrom` to `wsEnd`, which starts at column `wsColumn`.
   private wsFrom = -1;
@@ -280,7 +282,7 @@ export class BlockScanner {
     return index;
   }
 
-  /** As in markdown-it, the innermost blockquote decides which blocks end a lazy paragraph. */
+  /** As in markdown-it, the first blockquote from `first` on decides: does this line end the lazy paragraph? */
   private endsLazyParagraph(first: number): boolean {
     this.whitespace();
     const text = this.text;
@@ -289,6 +291,7 @@ export class BlockScanner {
     const containers = this.containers;
     let decider = first;
     while (decider < containers.length && !containers[decider].quote) decider++;
+    // It disregards a block indented 4+ columns, unless a further blockquote decides again.
     let again = false;
     for (let i = decider + 1; i < containers.length && !again; i++) again = containers[i].quote;
     const indented = !again && this.wsColumn - this.column >= 4;
@@ -298,6 +301,7 @@ export class BlockScanner {
       fenceAt(text, index) !== null ||
       isThematicBreak(text, index) ||
       isHeading(text, index) ||
+      // After one list item it disregards only an indented list.
       (!(indented && decider - first === 1) && listMarkerAt(text, index) !== null)
     );
   }

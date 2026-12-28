@@ -75,7 +75,7 @@ interface BlockRuler {
 /** The name Markdoc registers its block tag rule (a tag alone on its lines) under. */
 const BLOCK_TAG_RULE = "annotations";
 
-/** At 100 open block tags the tokenizer drops the rest of the document, so the last one stays text. */
+/** At 100 open block tags the tokenizer drops the rest of the document, so the last one is read as inline. */
 export function guardBlockNesting<T extends object>(tokenizer: T): T {
   try {
     const ruler = (tokenizer as { parser?: { block?: { ruler?: BlockRuler } } }).parser?.block?.ruler;

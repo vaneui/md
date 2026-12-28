@@ -70,7 +70,7 @@ export const defaultRegistry: ComponentRegistry = {
   Title,
 };
 
-// A fence may not set these: a component throws on a `theme` or a content prop that YAML can hold.
+// A fence loses any `theme` on these, and an `icon` or `cite` that is no React node: React threw on both.
 markLibraryComponents(Object.values(defaultRegistry), new Map<unknown, readonly string[]>([
   [ListItem, ["icon"]],
   [Blockquote, ["cite"]],

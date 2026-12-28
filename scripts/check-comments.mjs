@@ -1,14 +1,16 @@
 // Fails on a comment longer than one line of 120 characters: node scripts/check-comments.mjs [file ...]
 
-import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
 const MAX_LENGTH = 120;
 const CHECKED = /\.([cm]?[jt]sx?|css|html|ya?ml)$/;
 
-/** A line that a tool reads, such as `eslint-disable-next-line`. */
-const DIRECTIVE = /^(@ts-|eslint|prettier-|istanbul |c8 |v8 |@jest|@vite|webpack|\/ *<reference).*$/;
+/** One line that a tool reads, such as `eslint-disable-next-line`. */
+const DIRECTIVE =
+  /^(@ts-|eslint-(dis|en)able|eslint-env |prettier-ignore|(istanbul|[cv]8) ignore|@jest-|@vite-|webpack[A-Z]\w+:|<reference ).*$/;
 
 /** @typedef {{ start: number, end: number }} Range */
 
@@ -44,9 +46,15 @@ function commentsIn(file, text) {
   /** @param {RegExp} pattern */
   const matches = (pattern) =>
     [...text.matchAll(pattern)].map((match) => ({ start: match.index, end: match.index + match[0].length }));
-  if (/\.css$/.test(file)) return matches(/\/\*[^]*?\*\//g);
+  if (/\.css$/.test(file)) {
+    const stringsAndComments = /"(\\.|[^"\\\n])*"|'(\\.|[^'\\\n])*'|\/\*[^]*?\*\//g;
+    return matches(stringsAndComments).filter(({ start }) => text[start] === '/');
+  }
   if (/\.html$/.test(file)) return matches(/<!--[^]*?-->/g);
-  if (/\.ya?ml$/.test(file)) return matches(/(?<=^[ \t]*)#.*/gm);
+  if (/\.ya?ml$/.test(file)) {
+    const stringsAndComments = /"[^"\n]*"|'[^'\n]*'|(?<!\S)#.*/g;
+    return matches(stringsAndComments).filter(({ start }) => text[start] === '#');
+  }
   return commentsInCode(file, text);
 }
 
@@ -56,27 +64,32 @@ function withoutMarkers(comment) {
   return comment.replace(/^(\/\*+|<!--)|(\*+\/|-->)$/g, '').replace(/^[ \t]*\* ?/gm, '').trim();
 }
 
+/** @param {string} comment */
+const isForTools = (comment) => {
+  const words = withoutMarkers(comment);
+  return DIRECTIVE.test(words) || (comment.startsWith('/**') && words.startsWith('@'));
+};
+
 /**
- * Line comments under each other read as one comment, so they count as one.
+ * Comments under each other read as one.
  * @param {string} text
  * @param {Range[]} comments
  */
-function joinLines(text, comments) {
+function grouped(text, comments) {
   /** @param {Range} comment */
-  const isOwnLine = ({ start, end }) => {
-    const before = text.slice(text.lastIndexOf('\n', start - 1) + 1, start);
-    const comment = text.slice(start, end);
-    return before.trim() === '' && /^(\/\/|#)/.test(comment) && !DIRECTIVE.test(withoutMarkers(comment));
-  };
-  /** @type {Range[]} */
-  const joined = [];
+  const isOwnLine = ({ start }) => /(^|\n)[ \t]*$/.test(text.slice(text.lastIndexOf('\n', start - 1) + 1, start));
+  /** @type {Range[][]} */
+  const groups = [];
   for (const comment of comments) {
-    const above = joined.at(-1);
-    const touches = above && /^\r?\n[ \t]*$/.test(text.slice(above.end, comment.start));
-    if (above && touches && isOwnLine(above) && isOwnLine(comment)) above.end = comment.end;
-    else joined.push(comment);
+    const above = groups.at(-1)?.at(-1);
+    const joins =
+      above &&
+      /^\r?\n[ \t]*$/.test(text.slice(above.end, comment.start)) &&
+      [above, comment].every((one) => isOwnLine(one) && !isForTools(text.slice(one.start, one.end)));
+    if (joins) groups.at(-1)?.push(comment);
+    else groups.push([comment]);
   }
-  return joined;
+  return groups;
 }
 
 /**
@@ -97,26 +110,46 @@ function withoutType(tag) {
 /** @param {string} comment */
 function isLong(comment) {
   const words = withoutMarkers(comment);
-  if (DIRECTIVE.test(words)) return false;
+  if (DIRECTIVE.test(words) || comment.startsWith('/*!')) return false;
   const parts = comment.startsWith('/**') ? words.split(/^(?=@\w)/m).map((part) => withoutType(part).trim()) : [words];
   return parts.some((part) => part.includes('\n') || part.length > MAX_LENGTH);
 }
 
-const listed = () =>
-  execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], { encoding: 'utf8' }).split('\n');
-const files = process.argv.length > 2 ? process.argv.slice(2) : listed();
+/**
+ * @param {string} file Its extension says which language the text is in.
+ * @param {string} text
+ */
+export function longComments(file, text) {
+  return grouped(text, commentsIn(file, text))
+    .map((group) => group.map(({ start, end }) => ({ start, comment: text.slice(start, end) })))
+    .filter((group) => group.length > 1 || isLong(group[0].comment))
+    .map(([{ start, comment }]) => ({
+      line: text.slice(0, start).split('\n').length,
+      words: withoutMarkers(comment).split('\n')[0].slice(0, 80),
+    }));
+}
 
-let count = 0;
-for (const file of files.filter((name) => CHECKED.test(name) && existsSync(name))) {
-  const text = readFileSync(file, 'utf8');
-  for (const { start, end } of joinLines(text, commentsIn(file, text))) {
-    const comment = text.slice(start, end);
-    if (!isLong(comment)) continue;
-    count++;
-    console.error(`${file}:${text.slice(0, start).split('\n').length}  ${withoutMarkers(comment).split('\n')[0].slice(0, 80)}`);
-  }
+function filesInRepository() {
+  const { status, stdout } = spawnSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
+    encoding: 'utf8',
+    maxBuffer: 1e8,
+  });
+  if (status === 0) return stdout.split('\0');
+  console.log('Comments not checked: this folder is not a git checkout, so name the files to check.');
+  return [];
 }
-if (count > 0) {
-  console.error(`\n${count} long comment(s). Say why in one line of ${MAX_LENGTH} characters, or make the code say it.`);
-  process.exit(1);
+
+function main() {
+  const files = process.argv.length > 2 ? process.argv.slice(2) : filesInRepository();
+  const found = files
+    .filter((file) => CHECKED.test(file) && existsSync(file))
+    .flatMap((file) =>
+      longComments(file, readFileSync(file, 'utf8')).map(({ line, words }) => `${file}:${line}  ${words}`),
+    );
+  if (found.length === 0) return;
+  console.error(found.join('\n'));
+  console.error(`\n${found.length} long comment(s). Say why in one line of ${MAX_LENGTH} characters, or make the code say it.`);
+  process.exitCode = 1;
 }
+
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main();

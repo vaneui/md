@@ -5,7 +5,7 @@ import type { SanitizePolicy } from "./sanitize";
 
 export type FrontmatterParser = (raw: string) => Record<string, unknown>;
 
-/** `background` is the color the code is drawn on; the code block's card takes it. */
+/** Synchronous. `background` is the color the code is drawn on; the code block's card takes it. */
 export type HighlightFn = ((
   code: string,
   language: string | undefined,

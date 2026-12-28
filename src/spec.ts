@@ -22,7 +22,7 @@ const SHORTHAND_HEAD = /^[A-Z]/;
 
 // A fence's props come from untrusted YAML: an always-on floor drops what can run script or make React throw.
 
-/** Elements a fence's `tag` or `as` may name: none runs script, loads a resource or submits data. */
+/** Elements a fence's `tag` or `as` may name: none runs script, submits data or loads anything by itself. */
 const SAFE_TAGS: ReadonlySet<string> = new Set([
   // Sectioning and grouping
   "div", "p", "section", "article", "aside", "header", "footer", "main", "nav", "address", "hgroup", "search",

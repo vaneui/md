@@ -151,6 +151,7 @@ jobs:
         if: steps.check_version.outputs.should_publish == 'true'
         run: npm pack --dry-run
 
+      # publint and attw are pinned exactly in package.json: this job holds the npm publish token.
       - name: Validate Package Exports and Types
         if: steps.check_version.outputs.should_publish == 'true'
         run: npm run check:package

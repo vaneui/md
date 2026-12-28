@@ -93,6 +93,7 @@ jobs:
       - name: Verify Package Contents
         run: npm pack --dry-run
 
+      # publint and attw are pinned exactly in package.json: this job holds the npm publish token.
       - name: Validate Package Exports and Types
         run: npm run check:package
 
@@ -105,6 +106,7 @@ jobs:
         run: |
           # An alpha that lands after the stable release of the same commit would hide the README on npmjs.com.
           PROD_SHA=$(git ls-remote origin refs/heads/prod | cut -f1 || true)
+          # The dist-tags endpoint, because the full package document is cached.
           LATEST=$(curl -fsS "https://registry.npmjs.org/-/package/${PACKAGE_NAME/\//%2f}/dist-tags" \
             | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).latest" 2>/dev/null || true)
           if [ "$PROD_SHA" = "$GITHUB_SHA" ] || [ "$LATEST" = "$BASE_VERSION" ]; then
