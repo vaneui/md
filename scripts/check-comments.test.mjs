@@ -24,7 +24,7 @@ const allowed = [
   ['a licence notice', 'a.js', '/*!\n * Licence.\n * Notice.\n */\nf();'],
   ['text that only looks like a comment', 'a.tsx', `const a = \`\n// one\n// two\n\`;\nconst b = /\\/\\*/;\nconst c = <p>\n// one\n// two\n</p>;`],
   ['a CSS comment of one line, and markers in a CSS string', 'a.css', `/* ${full} */\na { content: "/*"; }\nb { content: "*/"; }`],
-  ['a shell line under a YAML comment, and # in a YAML string', 'a.yml', `run: |\n  # One.\n  echo "# two"\na: "\\"b\\" # ${full}"\n`],
+  ['a shell line under a YAML comment, and # in a YAML string', 'a.yml', `run: |\n  # One.\n  echo "# two"\na: "b \\" # ${full}"\n`],
   ['Windows line endings', 'a.ts', `// ${full}\r\nconst a = 1;\r\n\r\n// Two.\r\n`],
 ];
 

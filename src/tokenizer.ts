@@ -467,7 +467,7 @@ export interface TokenizeOptions {
 let tokenizer: Tokenizer | undefined;
 let plainTokenizer: Tokenizer | undefined;
 
-/** The one tokenizer of the package, with every guard on. Never call Markdoc's own. */
+/** Every parse goes through here: Markdoc's own tokenizer has no nesting guards. */
 export function tokenize(source: string, options: TokenizeOptions = {}): Token[] {
   return limitEmphasisNesting(tokenizeRaw(source, options));
 }
