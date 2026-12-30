@@ -91,6 +91,41 @@ describe('splitBlocks', () => {
   });
 });
 
+describe('blocks without tag syntax', () => {
+  const LOOP = '{% for %}\n\nx\n\n{% endfor %}\n\nafter';
+  const SOURCES: Array<[name: string, source: string]> = [
+    ['a loop written as text', LOOP],
+    ['a condition written as text', '{% if $a %}\n\nShown.\n\n{% /if %}\n\nAfter.'],
+    ['a tag inside a list', '- a {% b %}\n\n- c {% /b %}\n\nAfter.'],
+  ];
+
+  it.each(SOURCES)('splitBlocks reads %s as <Md tagSyntax={false}> does', (_name, source) => {
+    const document = render(<Md content={source} tagSyntax={false} />).container.querySelector('.vaneui-md')!;
+    const words = (text: string | null) => (text ?? '').replace(/^[ \t]*- /gm, '').replace(/\s+/g, '');
+    expect(splitBlocks(source, { tagSyntax: false }).map(words)).toEqual([...document.children].map((block) => words(block.textContent)));
+  });
+
+  it('splitBlocks reads tags without the option, and with it on', () => {
+    expect(splitBlocks(LOOP)).toHaveLength(1);
+    expect(splitBlocks(LOOP, {})).toHaveLength(1);
+    expect(splitBlocks(LOOP, { tagSyntax: true })).toHaveLength(1);
+  });
+
+  it('useMdStream takes the option, and splits again only when the text or the option changes', () => {
+    const seen: string[][] = [];
+    const Probe = ({ content, tagSyntax }: { content: string; tagSyntax?: boolean }) => {
+      seen.push(useMdStream(content, { tagSyntax }));
+      return null;
+    };
+    const { rerender } = render(<Probe content={LOOP} tagSyntax={false} />);
+    expect(seen[0]).toEqual(['{% for %}', 'x', '{% endfor %}', 'after']);
+    rerender(<Probe content={LOOP} tagSyntax={false} />);
+    expect(seen[1]).toBe(seen[0]);
+    rerender(<Probe content={LOOP} />);
+    expect(seen[2]).toHaveLength(1);
+  });
+});
+
 describe('useMdStream', () => {
   it('returns the top-level blocks of the content', () => {
     let blocks: string[] = [];

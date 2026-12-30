@@ -1,7 +1,9 @@
 import React from 'react';
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { Md } from '../../components/md';
+import { Md as ClientMd, MdStream } from '../../client';
 
 describe('MdList Component', () => {
   test('renders unordered list with children', () => {
@@ -104,6 +106,35 @@ Ordered list:
     const { container } = render(<Md content={'1. one\n2. two\n\ntext\n\n- a\n- b'} />);
     expect(container.querySelector('ol')).not.toHaveAttribute('start');
     expect(container.querySelector('ul')).not.toHaveAttribute('start');
+  });
+
+  test.each([
+    ['at the top level', '0. zero\n1. one', 'ol'],
+    ['with ")" markers', '0) zero\n1) one', 'ol'],
+    ['a loose list', '0. zero\n\n1. one', 'ol'],
+    ['nested', '1. one\n   0. zero\n   1. one', 'ol ol'],
+    ['in a quote', '> 0. zero\n> 1. one', 'ol'],
+    ['in a partial', '{% partial file="list" /%}', 'ol'],
+    ['written 000.', '000. zero\n001. one', 'ol'],
+  ])('a list that starts at 0 shows 0: %s', (_name, content, selector) => {
+    const config = { partials: { list: '0. zero\n1. one' } };
+    for (const Component of [Md, ClientMd, MdStream]) {
+      const { container, unmount } = render(<Component content={content} config={config} />);
+      expect(container.querySelector(selector)).toHaveAttribute('start', '0');
+      expect(renderToStaticMarkup(<Component content={content} config={config} />)).toContain('start="0"');
+      unmount();
+    }
+  });
+
+  test('a list that starts at 0 shows 0 with tagSyntax={false} and through a custom MdList', () => {
+    expect(render(<Md content={'0. zero'} tagSyntax={false} />).container.querySelector('ol')).toHaveAttribute('start', '0');
+    const seen: unknown[] = [];
+    const CustomList = (props: { start?: number; children?: React.ReactNode }) => {
+      seen.push(props.start);
+      return <div>{props.children}</div>;
+    };
+    render(<Md content={'0. zero\n\ntext\n\n- a'} config={{ components: { MdList: CustomList } }} />);
+    expect(seen).toEqual([0, undefined]);
   });
 
   test('passes start to a custom MdList component', () => {

@@ -16,6 +16,8 @@ jest.mock('shiki/core', () => ({
   }),
 }));
 
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Md } from '../components/md';
 import { Md as ClientMd } from '../components/md-client';
@@ -258,5 +260,33 @@ describe('a style on a code block that is not a map is dropped, and the document
     expect(container.querySelectorAll('pre')).toHaveLength(2);
     const expected = render(<Md content={content} {...props} />).container;
     expect(container.innerHTML).toBe(expected.innerHTML);
+  });
+});
+
+describe('plain code takes its size and font from the code block, not from an inline style', () => {
+  const PLAIN: Array<[name: string, markdown: string, highlight: HighlightFn | undefined]> = [
+    ['without a highlighter', fence('js'), undefined],
+    ['without a language', fence(''), undefined],
+    ['a vaneui fence without a parser', fence('vaneui', 'Text: Hi'), undefined],
+    ['a language Shiki did not load', fence('py'), shikiHighlighter({ langs: [], themes: [] })],
+    ['no language, with Shiki', fence(''), shikiHighlighter({ langs: [], themes: [] })],
+  ];
+
+  it.each(PLAIN)('%s', (_name, content, highlight) => {
+    for (const html of [render(<Md content={content} highlight={highlight} />).container.innerHTML, renderToStaticMarkup(<Md content={content} highlight={highlight} />)]) {
+      const host = document.createElement('div');
+      host.innerHTML = html;
+      // An inline size or font wins over every slot of the renderer theme and every stylesheet.
+      for (const element of host.querySelectorAll<HTMLElement>('pre, code')) {
+        expect([element.style.fontSize, element.style.fontFamily, element.style.font]).toEqual(['', '', '']);
+      }
+      expect(host.querySelector('pre code')).not.toBeNull();
+    }
+  });
+
+  it('and the stylesheet sets no fixed size on it', () => {
+    const css = fs.readFileSync(path.resolve(__dirname, '../styles/index.css'), 'utf8');
+    const sizes = [...css.matchAll(/font(?:-size)?\s*:\s*([^;}]+)/g)].map((match) => match[1]);
+    expect(sizes.filter((size) => /\d(?:px|rem|pt)\b/.test(size))).toEqual([]);
   });
 });

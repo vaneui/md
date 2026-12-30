@@ -1,16 +1,25 @@
 import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { render } from '@testing-library/react';
 import '@testing-library/jest-dom';
+import * as chartsPackage from '@vaneui/charts';
 import { Md } from '../components/md';
 import { MdStream } from '../stream';
 import { defaultRegistry } from '../registry';
 import { chartFenceProps, chartsRegistry } from '../charts';
 import { strictSanitizePolicy } from '../sanitize';
+import { sanitizeSpecProps } from '../spec';
 import { parseYamlFrontmatter } from '../yaml';
+import { FORBIDDEN_ATTRIBUTES, FORBIDDEN_ELEMENTS, PAYLOADS } from './fencePayloads';
+import { chartProps } from './chartProps';
+import { normalize } from './variableSites';
 
 const FENCE = '```';
 const fence = (yaml: string) => `${FENCE}vaneui\n${yaml.trim()}\n${FENCE}`;
 const components = { ...defaultRegistry, ...chartsRegistry };
+
+/** The setup the README gives for charts in untrusted documents. */
+const strictWithCharts = { ...strictSanitizePolicy, allowedProps: [...chartFenceProps] };
 
 function renderFence(yaml: string, props: Partial<React.ComponentProps<typeof Md>> = {}) {
   return render(<Md content={fence(yaml)} parseFrontmatter={parseYamlFrontmatter} components={components} {...props} />);
@@ -38,11 +47,10 @@ describe('charts in vaneui fences', () => {
     errors.mockRestore();
   });
 
-  test('every chart of @vaneui/charts is in the registry', () => {
-    expect(Object.keys(chartsRegistry).sort()).toEqual([
-      'AreaChart', 'BarChart', 'BarList', 'ComboChart', 'DonutChart', 'FunnelChart', 'Gauge', 'Heatmap', 'LineChart',
-      'ScatterChart', 'Sparkline', 'StatusTracker',
-    ]);
+  test('every chart of the installed @vaneui/charts is in the registry', () => {
+    const exported = Object.keys(chartsPackage).filter((name) => /^[A-Z][a-z]/.test(name));
+    expect(exported).toContain('SegmentedBar');
+    expect(Object.keys(chartsRegistry).sort()).toEqual(exported.sort());
   });
 
   test.each([
@@ -139,6 +147,8 @@ Card:
     ['sparkline with a map', 'Sparkline:\n  data: { a: 1 }', '`Sparkline` needs'],
     ['gauge without a value', 'Gauge:\n  value: lots', '`Gauge` needs'],
     ['tracker without data', 'StatusTracker:', '`StatusTracker` needs'],
+    ['segmented bar without data', 'SegmentedBar:', '`SegmentedBar` needs'],
+    ['scatter with a named axis that has no key', 'ScatterChart:\n  x: { label: Income }\n  y: b\n  data: [{ a: 1, b: 2 }]', '`ScatterChart` needs'],
   ])('%s renders an error card in place of the chart, and the document goes on', (_case, yaml, message) => {
     const { container } = render(
       <Md content={`Before.\n\n${fence(yaml)}\n\nAfter.`} parseFrontmatter={parseYamlFrontmatter} components={components} />,
@@ -234,7 +244,10 @@ DonutChart:
     - { label: E, value: 1, color: 3 }
 `);
     const html = container.innerHTML;
-    expect(html).not.toContain('url(');
+    // The chart's own patterns are `url(#id)`, which loads nothing.
+    const urls = Array.from(html.matchAll(/url\(\s*(?:&quot;|["'])?([^)"'&]*)/gi), (match) => match[1]);
+    expect(urls.filter((url) => !url.startsWith('#'))).toEqual([]);
+    expect(html).not.toContain('example.com');
     expect(html).not.toContain('background: blue');
     expect(html).toContain('oklch(60% 0.2 250)');
   });
@@ -277,5 +290,145 @@ Card:
     expect(card!.querySelector('.vane-chart')).not.toBeNull();
     expect(container.querySelectorAll('.vane-chart-bar').length).toBe(3);
     expect(tableRows(container)[0]).toEqual(['Jan', '$18K']);
+  });
+
+  describe('a SegmentedBar', () => {
+    const STORAGE = `
+SegmentedBar:
+  aria-label: Storage
+  data:
+    - { label: Photos, value: 12, color: "url(https://example.com/x.svg#a)" }
+    - { label: Mail, value: "4" }
+    - { label: no value }
+    - { value: 3 }
+    - { label: { a: 1 }, value: 3 }
+    - oops`;
+
+    test.each([['at the floor', undefined], ['under the strict policy', strictWithCharts]])('%s: draws its parts and lists them', (_level, sanitize) => {
+      const { container } = renderFence(STORAGE, { sanitize });
+      expect(tableRows(container)).toEqual([['Photos', '12', '75%'], ['Mail', '4', '25%']]);
+      expect(container.querySelector('caption')).toHaveTextContent('Storage');
+      expect(container.innerHTML).not.toMatch(/example\.com|\[object /);
+    });
+
+    test('its own on/off props work', () => {
+      const listed = renderFence(STORAGE).container.querySelectorAll('ul').length;
+      expect(renderFence(STORAGE.replace('SegmentedBar:', 'SegmentedBar noLegend:')).container.querySelectorAll('ul').length).toBeLessThan(listed);
+    });
+  });
+
+  describe('a ScatterChart with named axes and a size', () => {
+    const scatter = (lines: string) => `
+ScatterChart:
+  ${lines}
+  data:
+    - { income: 21, rent: 1100, people: 5 }
+    - { income: 18, rent: 850, people: 2 }`;
+    const heads = (container: HTMLElement) => [...container.querySelectorAll('thead th')].map((th) => th.textContent);
+
+    test.each([['at the floor', undefined], ['under the strict policy', strictWithCharts]])('%s: { key, label } names x, y and size', (_level, sanitize) => {
+      const { container } = renderFence(
+        scatter('x: { key: income, label: Income a month }\n  y: { key: rent, label: Rent a month }\n  size: { key: people, label: Tenants }'),
+        { sanitize },
+      );
+      expect(heads(container)).toEqual(['Income a month', 'Rent a month', 'Tenants']);
+      expect(tableRows(container)[0]).toEqual(['21', '1,100', '5']);
+    });
+
+    test.each([
+      ['a map', '{ a: 1 }'], ['a map without a text', '{ toString: 1 }'], ['a list', '[a]'], ['null', 'null'], ['a date', '!!timestamp 2001-12-14'],
+    ])('a label that is %s falls back to the key', (_kind, label) => {
+      const { container } = renderFence(scatter(`x: { key: income, label: ${label} }\n  y: rent\n  size: { key: people, label: ${label} }`));
+      expect(heads(container)).toEqual(['Income', 'Rent', 'People']);
+      expect(container.innerHTML).not.toMatch(/\[object /);
+    });
+
+    test('a number as a label shows as its text, and a size without a key is left out', () => {
+      const { container } = renderFence(scatter('x: { key: income, label: 2026 }\n  y: rent\n  size: { label: Tenants }'));
+      expect(heads(container)).toEqual(['2026', 'Rent']);
+    });
+
+    test.each([['at the floor', undefined], ['under the strict policy', strictWithCharts]])('%s: sizeFormat writes the sizes', (_level, sanitize) => {
+      const { container } = renderFence(scatter('x: income\n  y: rent\n  size: people\n  sizeFormat: { style: unit, unit: kilometer }'), { sanitize });
+      expect(tableRows(container)[0]).toEqual(['21', '1,100', '5 km']);
+    });
+
+    test.each([
+      ['a currency style without a currency', '{ style: currency }'], ['text', 'plain'], ['a number', '5'], ['a list', '[a]'],
+      ['options Intl rejects', '{ maximumFractionDigits: 500 }'],
+    ])('a sizeFormat that is %s is dropped, and the document goes on', (_kind, sizeFormat) => {
+      const content = `Before.\n\n${fence(scatter(`x: income\n  y: rent\n  size: people\n  sizeFormat: ${sizeFormat}`))}\n\nAfter.`;
+      const props = { content, parseFrontmatter: parseYamlFrontmatter, components };
+      const { container } = render(<Md {...props} />);
+      expect(tableRows(container)[0]).toEqual(['21', '1,100', '5']);
+      expect(container).toHaveTextContent('After.');
+      expect(renderToStaticMarkup(<MdStream {...props} />)).toContain('After.');
+    });
+  });
+
+  describe('series named with { key, label }', () => {
+    test.each([
+      ['LineChart', 'series'], ['AreaChart', 'series'], ['BarChart', 'series'], ['ComboChart', 'bars'], ['ComboChart', 'lines'],
+    ])('%s %s: the label heads the column', (chart, list) => {
+      const { container } = renderFence(`${chart}:\n  x: month\n  ${list}: [{ key: web, label: Web sales }]${REVENUE}`, { sanitize: strictWithCharts });
+      expect([...container.querySelectorAll('thead th')].map((th) => th.textContent)).toContain('Web sales');
+    });
+  });
+});
+
+describe('chartFenceProps', () => {
+  const html = (yaml: string, sanitize?: React.ComponentProps<typeof Md>['sanitize']) =>
+    normalize(renderToStaticMarkup(
+      <Md content={fence(yaml)} parseFrontmatter={parseYamlFrontmatter} components={components} sanitize={sanitize} />,
+    ));
+
+  // The picture must say what the author wrote: grouped bars are another chart than stacked ones.
+  const FLAGS: Array<[chart: string, flag: string, body: string]> = [
+    ...['stacked', 'horizontal', 'noGrid', 'noLegend', 'noXAxis', 'noYAxis', 'noTooltip', 'monochrome', 'legendToggle', 'animate']
+      .map((flag): [string, string, string] => ['BarChart', flag, `  x: month${REVENUE}`]),
+    ...['curveLinear', 'curveStep', 'dots', 'logScale', 'noGrid', 'noLegend'].map((flag): [string, string, string] => ['LineChart', flag, `  x: month${REVENUE}`]),
+    ...['stacked', 'noGradient', 'curveStep'].map((flag): [string, string, string] => ['AreaChart', flag, `  x: month${REVENUE}`]),
+    ['BarChart', 'legend', `  x: month\n  series: [web]${REVENUE}`],
+    ['LineChart', 'timeAxis', '  x: day\n  data:\n    - { day: "2026-03-02", visits: 412 }\n    - { day: "2026-03-09", visits: 455 }\n    - { day: "2026-03-10", visits: 460 }'],
+    ['ScatterChart', 'noGrid', '  x: a\n  y: b\n  data:\n    - { a: 1, b: 2 }\n    - { a: 2, b: 5 }'],
+    ['Heatmap', 'noLegend', '  y: day\n  data:\n    - { day: Mon, am: 3, pm: 8 }\n    - { day: Tue, am: 5, pm: 2 }'],
+    ['DonutChart', 'noLegend', '  data:\n    - { label: Pro, value: 54 }\n    - { label: Team, value: 28 }'],
+    ['Sparkline', 'area', '  data: [3, 5, 4, 8]'],
+    ['SegmentedBar', 'inlineLegend', '  data:\n    - { label: Pro, value: 54 }\n    - { label: Team, value: 28 }'],
+  ];
+
+  test.each(FLAGS)('%s %s draws the same chart under the strict policy as without one', (chart, flag, body) => {
+    const plain = html(`${chart}:\n${body}`);
+    const flagged = html(`${chart} ${flag}:\n${body}`);
+    expect(flagged === plain).toBe(false);
+    const strict = html(`${chart} ${flag}:\n${body}`, strictWithCharts);
+    expect(strict === plain ? `${flag} was dropped` : strict === flagged ? 'the same chart' : 'another chart').toBe('the same chart');
+  });
+
+  test('every prop of every chart passes the strict policy, but the ones that take code or styles', () => {
+    const passes = (name: string) => {
+      const fenceProp = strictWithCharts.allowedProps.includes(name);
+      return fenceProp || name in sanitizeSpecProps({ [name]: true }, strictSanitizePolicy) || name === 'children';
+    };
+    const dropped = chartProps().filter((name) => !passes(name));
+    expect(dropped.sort()).toEqual(['className', 'onValueClick', 'renderTooltip', 'style']);
+  });
+
+  test('opens nothing but chart props: every payload stays inert', () => {
+    const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+    for (const { name, yaml } of PAYLOADS) {
+      const host = document.createElement('div');
+      host.innerHTML = html(yaml, strictWithCharts);
+      expect([name, ...[...host.querySelectorAll(FORBIDDEN_ELEMENTS.join(','))].map((el) => el.tagName)]).toEqual([name]);
+      const attributes = [...host.querySelectorAll('*')].flatMap((el) => [...el.attributes].map((a) => a.name.toLowerCase()));
+      expect([name, ...attributes.filter((attribute) => FORBIDDEN_ATTRIBUTES.test(attribute))]).toEqual([name]);
+    }
+    errors.mockRestore();
+  });
+
+  test('untrustedPreset on its own still lets no chart prop through', () => {
+    for (const name of ['data', 'series', 'stacked', 'noGrid', 'sizeFormat']) {
+      expect(sanitizeSpecProps({ [name]: true }, strictSanitizePolicy)).toEqual({});
+    }
   });
 });

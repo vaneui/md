@@ -21,9 +21,9 @@ describe('MdTable Component', () => {
     // Renders the VaneUI Table (border-collapse, full width) — not a Card wrapper.
     expect(table).toHaveClass('vane-table', 'border-collapse', 'w-full');
 
-    // Wrapped in an overflow-x-auto scroll container with a vertical margin.
+    // Wrapped in an overflow-x-auto scroll container; the stylesheet spaces it (block-spacing.test.tsx).
     const wrapper = table.parentElement;
-    expect(wrapper).toHaveClass('overflow-x-auto', 'my-4');
+    expect(wrapper).toHaveClass('overflow-x-auto');
   });
 
   // A keyboard user needs the tab stop to scroll. Two regions would be two landmarks of the same name.

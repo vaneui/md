@@ -62,6 +62,18 @@ const documents: Array<[string, string, Partial<MdProps>?]> = [
   ['props on lines of their own', `Intro.\n\n${fence('Button primary filled:\n  href: /get-started\n  text: Get started')}\n\nOutro.`],
   ['the verbose form', `Intro.\n\n${fence('component: Card\nchildren:\n  - component: Text\n    text: Hello there')}\n\nOutro.`],
   ['bare strings as text', `Intro.\n\n${fence(BARE_STRINGS)}\n\nOutro.`],
+  ['numbers and booleans as text', `Intro.\n\n${fence('Card:\n  - Text: 42\n  - Badge success: 12\n  - Text: true\n  - 7\n  - Text: Done.')}\n\nOutro.`],
+  ['children written as a map', `Intro.\n\n${fence('Card primary:\n  Title: Welcome\n  Row:\n    Badge success: Live\n    Text: Everything you need.\n  Text success: Done.')}\n\nOutro.`],
+  ['a list of roots', `Intro.\n\n${fence('- Title: Welcome\n- Card:\n    - Text success: Everything you need.\n- Text: Done.')}\n\nOutro.`],
+  ['two roots, one key each', `Intro.\n\n${fence('Title: Welcome\nText success: Everything you need.')}\n\nOutro.`],
+  ['a chart as the second root', `Intro.\n\n${fence('Title: Revenue\nBarChart:\n  x: month\n  data:\n    - { month: Jan, web: 120 }\n    - { month: Feb, web: 140 }')}\n\nOutro.`],
+  ['a chart in a list of roots', `Intro.\n\n${fence('- Title: Revenue\n- BarChart:\n    x: month\n    data:\n      - { month: Jan, web: 120 }')}\n\nOutro.`],
+  ['a chart in children written as a map', `Intro.\n\n${fence('Card:\n  Title: Revenue\n  BarChart:\n    x: month\n    data:\n      - { month: Jan, web: 120 }')}\n\nOutro.`],
+  [
+    // While the format is being written, `Intl.NumberFormat` rejects it: a currency style names no currency yet.
+    'a bubble chart with its formats last',
+    `Intro.\n\n${fence('ScatterChart:\n  x: { key: income, label: Income }\n  y: rent\n  size: { key: people, label: People }\n  data:\n    - { income: 21, rent: 1100, people: 5 }\n    - { income: 18, rent: 850, people: 2 }\n  sizeFormat:\n    style: currency\n    currency: EUR')}\n\nOutro.`,
+  ],
   ['a card in a list item', `1. Step one:\n\n   ${nest(fence(TITLE_AND_TEXT), '   ')}\n\n2. Step two.`],
   ['a card in a quote', `> ${nest(fence(TITLE_AND_TEXT), '> ')}\n\nAfter.`],
   ['an accordion', `# Answer\n\nHere is an FAQ:\n\n${ACCORDION}\n\nAfter the fence.`],
@@ -151,7 +163,10 @@ const textNodes = (root: HTMLElement): string[] => {
 };
 
 /** A chart draws its axis labels again as rows arrive. Every other fence only adds text. */
-const REDRAWS_ITS_TEXT = new Set(['a chart in a card']);
+const REDRAWS_ITS_TEXT = new Set([
+  'a chart in a card', 'a chart as the second root', 'a chart in a list of roots', 'a chart in children written as a map',
+  'a bubble chart with its formats last',
+]);
 
 describe('MdStream while a vaneui fence streams', () => {
   test.each(documents)('%s: no step shows an error, and the finished stream equals <Md>', (_name, content, extra = {}) => {

@@ -70,7 +70,20 @@ const SPELLED_PAYLOADS: readonly FencePayload[] = ['TAG', 'Tag', 'AS', 'As'].map
   warns: true,
 }));
 
-export const PAYLOADS: readonly FencePayload[] = [...BASE_PAYLOADS, ...AS_PAYLOADS, ...SPELLED_PAYLOADS];
+/** Payloads that are not the one root of a fence, or sit in children written as a map. */
+const PLACED_PAYLOADS: readonly FencePayload[] = [
+  { name: 'a script element in a list of roots', yaml: '- Text: first\n- Text:\n    tag: script\n    children: "alert(1)"' },
+  { name: 'a script element in the second of two roots', yaml: 'Title: first\nText:\n  tag: script\n  children: "alert(1)"' },
+  { name: 'srcDoc and event handlers in a list of roots', yaml: '- Card:\n    srcDoc: "<script>alert(1)</script>"\n    onClick: "alert(1)"\n    ONLOAD: "alert(2)"\n    children: x' },
+  { name: 'a script element in children written as a map', yaml: 'Card:\n  Title: first\n  Text:\n    tag: script\n    children: "alert(1)"' },
+  { name: 'an iframe in children written as a map, under children:', yaml: 'Card:\n  children:\n    Card:\n      tag: iframe\n      srcDoc: "<script>alert(1)</script>"' },
+  { name: 'dangerouslySetInnerHTML next to children written as a map', yaml: 'Card:\n  dangerouslySetInnerHTML:\n    __html: "<img src=x onerror=alert(1)>"\n  Text: x' },
+  { name: 'a javascript: link in children written as a map', yaml: 'Card:\n  Link:\n    href: "javascript:alert(1)"\n    text: x' },
+  { name: 'markup as a key of a map', yaml: 'Card:\n  "<img src=x onerror=alert(1)>": x\n  "Text src=x onError": x', warns: true },
+  { name: '__proto__ as the second root', yaml: 'Text: first\n__proto__:\n  tag: script\n  children: x' },
+];
+
+export const PAYLOADS: readonly FencePayload[] = [...BASE_PAYLOADS, ...AS_PAYLOADS, ...SPELLED_PAYLOADS, ...PLACED_PAYLOADS];
 
 /** Elements no payload may produce (lower case; compare against lower-cased markup). */
 export const FORBIDDEN_ELEMENTS: readonly string[] = [...new Set(FORBIDDEN_TAGS.map((tag) => tag.toLowerCase())), 'img'];
