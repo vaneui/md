@@ -11,7 +11,9 @@ import {
   type ResolveIncludesOptions,
 } from '../include';
 import { isInside, resolveIncludePath } from '../include-paths';
+import { tokenize, type Token } from '../tokenizer';
 import { importGraph } from './importGraph';
+import { runWithTimeout } from './runWithTimeout';
 
 const VROOT = path.resolve(path.sep, 'virtual-docs');
 
@@ -66,9 +68,9 @@ function catchError(fn: () => unknown): unknown {
 
 /** Milliseconds `fn` takes to run. */
 function timed(fn: () => unknown): number {
-  const start = Date.now();
+  const start = performance.now();
   fn();
-  return Date.now() - start;
+  return performance.now() - start;
 }
 
 const markdocTokenizer = new Markdoc.Tokenizer();
@@ -86,28 +88,44 @@ function markdocVerbatimLines(source: string): Set<number> {
 }
 
 /** Info string and code of each fence Markdoc reads in `source`, in order. */
-function markdocFences(source: string): Array<[string, string]> {
-  return markdocTokenizer
-    .tokenize(source)
+function markdocFences(source: string, tokens: Token[] = markdocTokenizer.tokenize(source)): Array<[string, string]> {
+  return tokens
     .filter((token) => token.type === 'fence')
     .map((token) => [token.info ?? '', token.content ?? '']);
 }
 
-/** The tag lines the resolver expanded, next to the ones Markdoc does not read as text. Both must be the same. */
-function expandedTagLines(lines: readonly string[]) {
+/** The files of the include tags `<Md>` reads in `source`: outside code, and outside comments. */
+function mdIncludes(source: string): Set<string> {
+  const files = new Set<string>();
+  const walk = (tokens: Token[]) => {
+    for (const token of tokens) {
+      if (token.type === 'fence') continue;
+      const attributes = (token.meta as { attributes?: Array<{ value?: unknown }> } | null)?.attributes;
+      if (token.type.startsWith('tag') && typeof attributes?.[0]?.value === 'string') files.add(attributes[0].value);
+      if (token.children) walk(token.children);
+    }
+  };
+  walk(tokenize(source));
+  return files;
+}
+
+/** A page with an include tag for each `TAG`, and the lines whose tag the resolver expanded. */
+function expandTagLines(lines: readonly string[]) {
   const source = lines.map((line, i) => line.replace('TAG', `{% include "t${i}.md" %}`)).join('\n');
   const output = resolveIncludes(source, {
     filePath: v('page.md'),
     root: VROOT,
     readFile: (file) => `<<${path.basename(file, '.md').slice(1)}>>`,
   });
-  const fenced = markdocVerbatimLines(source);
   const tags = lines.flatMap((line, i) => (line.includes('TAG') ? [i] : []));
-  return {
-    source,
-    expanded: tags.filter((i) => output.includes(`<<${i}>>`)),
-    markdoc: tags.filter((i) => !fenced.has(i)),
-  };
+  return { source, tags, expanded: tags.filter((i) => output.includes(`<<${i}>>`)) };
+}
+
+/** The tag lines the resolver expanded, next to the ones Markdoc does not read as text. Both must be the same. */
+function expandedTagLines(lines: readonly string[]) {
+  const { source, tags, expanded } = expandTagLines(lines);
+  const fenced = markdocVerbatimLines(source);
+  return { source, expanded, markdoc: tags.filter((i) => !fenced.has(i)) };
 }
 
 /** A seeded pseudo-random number generator (mulberry32), so a failing case can be replayed. */
@@ -126,6 +144,13 @@ const pick = <T>(random: () => number, items: readonly T[]): T => items[Math.flo
 
 /** The resolver measures this tab differently from markdown-it, on purpose. */
 const hasTabInNestedQuote = (line: string) => />.*>.*\t/.test(line);
+
+/** Comments as authors and hostile pages write them: whole, cut off, next to text, around a fence, in containers. */
+const COMMENT_BODIES = [
+  '<!--', '<!--', '<!-- secret', '-->', '-->', 'secret -->', '<!-- secret -->', '<!-- secret --> text', '--> text', '--> <!--',
+  '--> # Title', '--> ```', 'text <!-- secret', 'text <!-- secret --> text', '<!-- ``` -->', '<!-->', '<!--->', '    <!--', '    -->',
+  '- <!--', '> <!--', '- -->', '`<!--`', '--', '<!-- secret --> <!-- secret',
+];
 
 describe('resolveIncludes: tag syntax', () => {
   const files = { 'part.md': 'Included text.' };
@@ -595,6 +620,19 @@ describe('resolveIncludes: fenced code blocks', () => {
     );
   });
 
+  // The end of a comment may be indented 4+ columns, where a closing fence would be code.
+  it.each([
+    ['at the start of the line', '<!-- a\n--> ```js\ncode'],
+    ['indented 4 columns', '<!-- a\n    --> ```js\ncode'],
+    ['after a tab', '<!-- a\n\t--> ```js\ncode'],
+    ['indented 4 columns in a list item', '- <!-- a\n      --> ```js\n  code'],
+  ])('closes a fence that starts after a comment, %s, so the page after it is not code', (_name, part) => {
+    for (const [page, prefix] of [['{% include "part.md" %}', ''], ['- Item\n\n  {% include "part.md" %}', '  '], ['> {% include "part.md" %}', '> ']]) {
+      const output = expandVirtual({ 'page.md': `${page}\n${prefix.trimEnd()}\n${prefix}After`, 'part.md': part }, 'page.md');
+      expect({ output, fences: markdocFences(output, tokenize(output)) }).toEqual({ output, fences: [['js', 'code\n']] });
+    }
+  });
+
   it('prefixes the added closing fence like the rest of the included content', () => {
     const all = { 'page.md': '> {% include "open.md" %}', 'open.md': '```\ncode' };
     expect(expandVirtual(all, 'page.md')).toBe('> ```\n> code\n> ```');
@@ -642,37 +680,60 @@ describe('resolveIncludes: fences as Markdoc reads them', () => {
     expect(markdocFences(output)).toEqual([['js', 'code\n\n']]);
   });
 
+  const quotes = [
+    '', '', '', ' ', '  ', '   ', '    ', '     ', '      ', '\t', ' \t', '> ', '>', '>\t', '> > ', '>>', '>>>', ' > ',
+    '    > ', '>     ', '> >     ',
+  ];
+  const markers = [
+    '- ', '-\t', '*\t', '+ ', '1. ', '2. ', '1)\t', '10. ', '100. ', '123456789. ', '1234567890. ', '-    ',
+    '-      ', '1.   ', '  - ', '   - ', '    - ', '> - ', '- > ', '-    > ', '>> - ', '- - ', '1. - ', ' -  ',
+  ];
+  const bodies = [
+    '```', '```js', '````', '~~~', '~~~~', '``` `x`', '~~~ `x`', 'x ```', 'text', 'text', '', '', '# Title',
+    '#Title', '---', '***', '- - -', '{% if $x %}', '{% $x %}', '{% a "%}" %}', '-', '1.', '2.', '2. x', '- x', '*',
+    '>', '> x', '> ```', '- ```', '  ```', '    ```', '\t```', ' \t```', 'TAG', 'TAG', 'TAG', '    TAG',
+  ];
+
+  /** A page of up to 12 random lines. Without the heading, Markdoc could read the first `---` as frontmatter. */
+  const randomPage = (random: () => number, lineBodies: readonly string[], tagPrefixes: readonly string[]): string[] => {
+    const lines = ['# Page'];
+    const count = 1 + Math.floor(random() * 12);
+    while (lines.length <= count) {
+      const body = pick(random, lineBodies);
+      // The resolver matches a tag only after indentation and `>` markers.
+      const prefix = body.includes('TAG') ? pick(random, tagPrefixes) : random() < 0.6 ? pick(random, quotes) : pick(random, markers);
+      if (!hasTabInNestedQuote(prefix + body)) lines.push(prefix + body);
+    }
+    return lines;
+  };
+
   it('finds the same tag lines as Markdoc in generated documents (seeded fuzz)', () => {
-    const quotes = [
-      '', '', '', ' ', '  ', '   ', '    ', '     ', '      ', '\t', ' \t', '> ', '>', '>\t', '> > ', '>>', '>>>', ' > ',
-      '    > ', '>     ', '> >     ',
-    ];
-    const markers = [
-      '- ', '-\t', '*\t', '+ ', '1. ', '2. ', '1)\t', '10. ', '100. ', '123456789. ', '1234567890. ', '-    ',
-      '-      ', '1.   ', '  - ', '   - ', '    - ', '> - ', '- > ', '-    > ', '>> - ', '- - ', '1. - ', ' -  ',
-    ];
-    const bodies = [
-      '```', '```js', '````', '~~~', '~~~~', '``` `x`', '~~~ `x`', 'x ```', 'text', 'text', '', '', '# Title',
-      '#Title', '---', '***', '- - -', '{% if $x %}', '{% $x %}', '{% a "%}" %}', '-', '1.', '2.', '2. x', '- x', '*',
-      '>', '> x', '> ```', '- ```', '  ```', '    ```', '\t```', ' \t```', 'TAG', 'TAG', 'TAG', '    TAG',
-    ];
     const random = seededRandom(20261011);
     for (let run = 0; run < 1000; run++) {
-      // Without a heading, Markdoc could read the first `---` as frontmatter.
-      const lines = ['# Page'];
-      const count = 1 + Math.floor(random() * 12);
-      while (lines.length <= count) {
-        const body = pick(random, bodies);
-        // The resolver matches a tag only after indentation and `>` markers.
-        const prefix = body.includes('TAG') || random() < 0.6 ? pick(random, quotes) : pick(random, markers);
-        if (!hasTabInNestedQuote(prefix + body)) lines.push(prefix + body);
-      }
-      const result = expandedTagLines(lines);
+      const result = expandedTagLines(randomPage(random, bodies, quotes));
       expect({ source: result.source, expanded: result.expanded }).toEqual({
         source: result.source,
         expanded: result.markdoc,
       });
     }
+  });
+
+  it('expands the tag lines <Md> reads, and none in a comment, in generated documents with comments (seeded fuzz)', () => {
+    // Known gap, left out: a tag line indented 4+ columns, in a comment that a sentence holds, is expanded.
+    const tagPrefixes = quotes.filter((prefix) => !/\t| {4}/.test(prefix));
+    // Left out too: a code span over several lines, where <Md> shows a tag line as code.
+    const lineBodies = [...bodies.filter((body) => !/`x`|^ +TAG/.test(body)), ...COMMENT_BODIES, ...COMMENT_BODIES, 'TAG', 'TAG', 'TAG', 'TAG'];
+    const random = seededRandom(20261231);
+    let commented = 0;
+    for (let run = 0; run < 3000; run++) {
+      const { source, tags, expanded } = expandTagLines(randomPage(random, lineBodies, tagPrefixes));
+      const read = mdIncludes(source);
+      const inMd = tags.filter((i) => read.has(`t${i}.md`));
+      if (source.includes('<!--')) commented += tags.length - inMd.length;
+      expect({ source, expanded }).toEqual({ source, expanded: inMd });
+    }
+    // Guards the generator: enough tags stand in comments and code to mean something.
+    expect(commented).toBeGreaterThan(100);
   });
 });
 
@@ -728,45 +789,50 @@ describe('resolveIncludes: tabs in fenced code', () => {
     expect(markdocFences(output)).toEqual(markdocFences(files['part.md']));
   });
 
+  // Pages whose include tag sits exactly where its container's content starts.
+  const pages: Array<Record<string, string>> = [
+    { 'page.md': '{% include "part.md" %}' },
+    { 'page.md': '- Item\n\n  {% include "part.md" %}\n\nAfter' },
+    { 'page.md': '10. Item\n\n    {% include "part.md" %}\n\nAfter' },
+    { 'page.md': '-\tItem\n\n\t{% include "part.md" %}\n\nAfter' },
+    { 'page.md': '> Quote\n>\n> {% include "part.md" %}\n\nAfter' },
+    { 'page.md': '>Quote\n>\n>{% include "part.md" %}\n\nAfter' },
+    { 'page.md': '> - Item\n>\n>   {% include "part.md" %}\n\nAfter' },
+    { 'page.md': '- > Quote\n  >\n  > {% include "part.md" %}\n\nAfter' },
+    { 'page.md': '- Item\n\n  {% include "mid.md" %}\n\nAfter', 'mid.md': '> Quote\n>\n> {% include "part.md" %}' },
+    { 'page.md': '> {% include "mid.md" %}', 'mid.md': '-\tItem\n\n\t{% include "part.md" %}' },
+    { 'page.md': '>{% include "mid.md" %}', 'mid.md': '1. Item\n\n   >{% include "part.md" %}' },
+  ];
+  const prefixes = [
+    '', '', '', '', ' ', '  ', '   ', '    ', '     ', '\t', '\t\t', ' \t', '  \t', '   \t', '> ', '>', '>\t', '> \t',
+    '> > ', '>>', ' > ', '    > ', '>     ', '- ', '-\t', '-  \t', '-    ', '1. ', '1.\t', '10.\t', '100. ', '  - ',
+    '> - ', '- > ', '>\t- ', '-\t>\t',
+  ];
+  const bodies = [
+    '```', '```', '```js', '````', '~~~', '~~~~', '\tcode', '\t\tcode', ' \tcode', '  \tcode', '   \tcode', 'code',
+    '  code', 'a\tb', '\t', ' \t ', '', '', 'text', '# Title', '{% if $x %}', '- item', '2. item', '    - x', '>',
+    '***', '\t```', ' \t```', '  \t```', '    ```', '\t~~~', '-\t```',
+  ];
+  // Indented 4+ columns it stays code, so its tabs become spaces to keep the width.
+  const normalize = (fences: Array<[string, string]>) =>
+    fences.map(([info, content]) => [info, content.replace(/^[ \t]+(?=(?:`{3,}|~{3,})[ \t]*$)/gm, '')]);
+
+  /** A file of up to 11 random lines. An included file loses its trailing blank lines, so it has none. */
+  const randomFile = (random: () => number, lineBodies: readonly string[]): string => {
+    const lines: string[] = [];
+    const count = 2 + Math.floor(random() * 10);
+    while (lines.length < count) {
+      const line = pick(random, prefixes) + pick(random, lineBodies);
+      if (!hasTabInNestedQuote(line)) lines.push(line);
+    }
+    while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop();
+    return lines.join('\n');
+  };
+
   it('reads the same fenced code in an included file as in the file on its own (seeded fuzz)', () => {
-    // Pages whose include tag sits exactly where its container's content starts.
-    const pages: Array<Record<string, string>> = [
-      { 'page.md': '{% include "part.md" %}' },
-      { 'page.md': '- Item\n\n  {% include "part.md" %}\n\nAfter' },
-      { 'page.md': '10. Item\n\n    {% include "part.md" %}\n\nAfter' },
-      { 'page.md': '-\tItem\n\n\t{% include "part.md" %}\n\nAfter' },
-      { 'page.md': '> Quote\n>\n> {% include "part.md" %}\n\nAfter' },
-      { 'page.md': '>Quote\n>\n>{% include "part.md" %}\n\nAfter' },
-      { 'page.md': '> - Item\n>\n>   {% include "part.md" %}\n\nAfter' },
-      { 'page.md': '- > Quote\n  >\n  > {% include "part.md" %}\n\nAfter' },
-      { 'page.md': '- Item\n\n  {% include "mid.md" %}\n\nAfter', 'mid.md': '> Quote\n>\n> {% include "part.md" %}' },
-      { 'page.md': '> {% include "mid.md" %}', 'mid.md': '-\tItem\n\n\t{% include "part.md" %}' },
-      { 'page.md': '>{% include "mid.md" %}', 'mid.md': '1. Item\n\n   >{% include "part.md" %}' },
-    ];
-    const prefixes = [
-      '', '', '', '', ' ', '  ', '   ', '    ', '     ', '\t', '\t\t', ' \t', '  \t', '   \t', '> ', '>', '>\t', '> \t',
-      '> > ', '>>', ' > ', '    > ', '>     ', '- ', '-\t', '-  \t', '-    ', '1. ', '1.\t', '10.\t', '100. ', '  - ',
-      '> - ', '- > ', '>\t- ', '-\t>\t',
-    ];
-    const bodies = [
-      '```', '```', '```js', '````', '~~~', '~~~~', '\tcode', '\t\tcode', ' \tcode', '  \tcode', '   \tcode', 'code',
-      '  code', 'a\tb', '\t', ' \t ', '', '', 'text', '# Title', '{% if $x %}', '- item', '2. item', '    - x', '>',
-      '***', '\t```', ' \t```', '  \t```', '    ```', '\t~~~', '-\t```',
-    ];
-    // Indented 4+ columns it stays code, so its tabs become spaces to keep the width.
-    const normalize = (fences: Array<[string, string]>) =>
-      fences.map(([info, content]) => [info, content.replace(/^[ \t]+(?=(?:`{3,}|~{3,})[ \t]*$)/gm, '')]);
     const random = seededRandom(1011);
     for (let run = 0; run < 300; run++) {
-      const lines: string[] = [];
-      const count = 2 + Math.floor(random() * 10);
-      while (lines.length < count) {
-        const line = pick(random, prefixes) + pick(random, bodies);
-        if (!hasTabInNestedQuote(line)) lines.push(line);
-      }
-      // An included file loses its trailing blank lines.
-      while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop();
-      const file = lines.join('\n');
+      const file = randomFile(random, bodies);
       const expected = normalize(markdocFences(file + '\n'));
       for (const page of pages) {
         const output = expandVirtual({ ...page, 'part.md': file }, 'page.md');
@@ -777,6 +843,23 @@ describe('resolveIncludes: tabs in fenced code', () => {
         });
       }
     }
+  });
+
+  it('reads the same fenced code in an included file with comments as <Md> does in the file on its own (seeded fuzz)', () => {
+    const mdFences = (source: string) => normalize(markdocFences(source, tokenize(source)));
+    const random = seededRandom(1231);
+    let fences = 0;
+    for (let run = 0; run < 1000; run++) {
+      const file = randomFile(random, [...bodies, ...COMMENT_BODIES]);
+      const expected = mdFences(file + '\n');
+      if (file.includes('<!--')) fences += expected.length;
+      for (const page of pages) {
+        const output = expandVirtual({ ...page, 'part.md': file }, 'page.md');
+        expect({ file, page: page['page.md'], fences: mdFences(output + '\n') }).toEqual({ file, page: page['page.md'], fences: expected });
+      }
+    }
+    // Guards the generator: enough code stands next to comments to mean something.
+    expect(fences).toBeGreaterThan(100);
   });
 
   it('keeps a line that looks like a closing fence but is indented 4+ columns as code', () => {
@@ -836,6 +919,39 @@ describe('resolveIncludes: pathological lines', () => {
     expect(timed(() => resolveIncludes(quoted, options))).toBeLessThan(1000);
     const listed = Array(10_000).fill('    '.repeat(200) + '- x').join('\n');
     expect(timed(() => resolveIncludes(listed, options))).toBeLessThan(1000);
+  });
+
+  // A `<!--` is a comment only when a `-->` follows in its container, so a scanner may look for the end from every opener.
+  const repeat = (count: number, ...lines: string[]) => Array.from({ length: count }, (_, i) => lines[i % lines.length]);
+  /** The first text outside every container, then the only `-->`: no opener before it reaches the end of a comment. */
+  const farEnd = ['', 'text', '', '-->'];
+  const comments: Array<[string, (count: number) => string[]]> = [
+    ['comments on lines of their own', (n) => repeat(n, '<!-- a -->')],
+    ['comments over two lines', (n) => repeat(n, '<!-- a', '-->')],
+    ['a comment that starts on the line where one ends', (n) => repeat(n, '<!-- a', 'b', '--> <!-- c', '-->')],
+    ['openers without an end', (n) => repeat(n, '<!-- a')],
+    ['openers before one far end', (n) => [...repeat(n, '<!-- a'), '-->']],
+    ['ends without a start', (n) => repeat(n, 'a -->')],
+    ['openers on one line', (n) => ['<!-- a '.repeat(n), '-->']],
+    ['ends on one line', (n) => [`<!--${' -->'.repeat(n)}`, 'text']],
+    ['comments on one line, then an opener', (n) => [`${'<!-- a --> '.repeat(n)}<!--`, 'text', '-->']],
+    ['openers in list items before a far end', (n) => [...repeat(n, '- <!-- a'), ...farEnd]],
+    ['openers in quotes before a far end', (n) => [...repeat(n, '> <!-- a'), ...farEnd]],
+    ['openers in one list item before a far end', (n) => ['- a', '', ...repeat(n, '  <!-- b', ''), ...farEnd]],
+    ['openers that change between an item and an item in it', (n) => ['- a', ...repeat(n, '  - <!-- b', '  <!-- c'), ...farEnd]],
+    ['openers in blocks of an item and of an item in it', (n) => ['- a', '', ...repeat(n, '  - <!-- b', '', '  <!-- c', ''), ...farEnd]],
+    ['openers that change between a quote and a quote in it', (n) => ['> a', '>', ...repeat(n, '> > <!-- b', '>', '> <!-- c', '>'), ...farEnd]],
+  ];
+
+  it.each(comments)('reads %s in linear time: at most 10 times as long as the same lines without comments', (_name, make) => {
+    const options = { filePath: v('page.md'), root: VROOT, readFile: () => 'Included.' };
+    const withComments = [...make(32_000), '', '{% include "x.md" %}'].join('\n');
+    const withoutComments = withComments.replace(/<!--/g, '<!==').replace(/-->/g, '==>');
+    const fastest = (source: string) =>
+      Math.min(...[1, 2, 3].map(() => runWithTimeout(() => timed(() => resolveIncludes(source, options)), 5000)));
+    // Below 5ms the clock and the garbage collector decide, not the source.
+    const plain = Math.max(fastest(withoutComments), 5);
+    expect(fastest(withComments) / plain).toBeLessThan(10);
   });
 });
 

@@ -144,6 +144,28 @@ describe('HTML comments are not shown', () => {
   ])('comments that never end are read in linear time, %s', (_case, content) => {
     expect(() => runWithTimeout(() => parseMarkdown(content), 2500)).not.toThrow();
   });
+
+  // In a stream the parser also asks of every opener whether its item or quote is over.
+  test.each([
+    ['in one list item that is over', `- a\n\n${'  <!-- b\n'.repeat(40000)}end`],
+    ['in paragraphs of one list item that is over', `- a\n\n${'  <!-- b\n\n'.repeat(20000)}end`],
+    ['in list items of their own', `${'- <!-- a\n'.repeat(20000)}end`],
+    ['in one quote that is over', `${'> <!-- a\n'.repeat(40000)}# end`],
+    ['in an item and in an item in it, by turns', `- a\n${'  - <!-- b\n  <!-- c\n'.repeat(10000)}end`],
+  ])('comments that never end take MdStream at most 3 times as long to read as <Md>, %s', (_case, content) => {
+    const fastest = (streaming: boolean) =>
+      Math.min(
+        ...[1, 2, 3].map(() =>
+          runWithTimeout(() => {
+            const start = performance.now();
+            parseMarkdown(content, { streaming });
+            return performance.now() - start;
+          }, 5000),
+        ),
+      );
+    const md = fastest(false);
+    expect(fastest(true) / md).toBeLessThan(3);
+  });
 });
 
 describe('a comment in a stream', () => {
@@ -161,6 +183,12 @@ describe('a comment in a stream', () => {
     ['in a sentence', 'Before <!-- secret --> after.'],
     ['in a list item', '- Before <!-- secret -->\n- After'],
     ['at the start', '<!-- secret -->\n\n# After'],
+    ['on lines of its own in a list item', '- Before\n- <!-- secret\n  secret -->\n- After'],
+    ['over a list in a list item', '- Before\n- <!-- secret\n  - secret -->\n- After'],
+    ['over a line that goes on without indentation, in a list item', '- <!-- secret\nsecret -->\n- After'],
+    ['on lines of its own in a quote', '> <!-- secret\n> secret -->\n>\n> After'],
+    ['over a line that goes on without its marker, in a quote', '> <!-- secret\nsecret -->\n\nAfter'],
+    ['in a list item in a quote', '> - <!-- secret\n>   secret -->\n> - After'],
   ])('%s: its words never show while it is written', (_case, content) => {
     steps(content, (text, length) => {
       if (/<!--|\bs/.test(text)) throw new Error(`After ${length} characters the page shows ${JSON.stringify(text)}`);
@@ -173,6 +201,77 @@ describe('a comment in a stream', () => {
       const written = content.slice(0, length);
       if (written.includes('<!-- shown -->')) expect(text).toContain('<!-- shown -->');
     });
+  });
+
+  // `¦` stands where the item or the quote of the comment is over: no `-->` after it can end the comment.
+  const CONTAINER_ENDS: Array<[name: string, source: string]> = [
+    ['the next item', '- a\n- <!-- note\n-¦ b\n- c'],
+    ['the next item, before a last line without a line break', '- <!-- note\n-¦ b'],
+    ['the next item of a numbered list', '1. <!-- note\n2.¦ b\n3. c'],
+    ['the next item of a nested list', '- a\n  - <!-- note\n  -¦ b\n- c'],
+    ['the next item of the list around it', '- a\n  - <!-- note\n-¦ b\n- c'],
+    ['the next item, after a paragraph of its own item', '- a\n\n  <!-- note\n-¦ b'],
+    ['the next item, after a list in the comment', '- <!-- note\n  - note\n-¦ b'],
+    ['the next item of a list in a quote', '> - <!-- note\n> -¦ b\n> - c'],
+    ['the next item, after a quote in the item', '- > <!-- note\n-¦ b\n- c'],
+    ['a heading after a list', '- <!-- note\n#¦ b\nc'],
+    ['a code block after a list', '- <!-- note\n```¦js\nb\n```'],
+    ['a quote after a list', '- <!-- note\n>¦ b'],
+    ['a list after a quote', '> <!-- note\n-¦ b\n- c'],
+    ['a heading after a quote', '> <!-- note\n> note\n#¦ b\nc'],
+    ['a list in a condition', '{% if true %}\n- <!-- note\n-¦ b\n{% /if %}'],
+  ];
+
+  /** The elements without their attributes, for a message that can be read. */
+  const bare = (html: string): string => html.replace(/<(\/?[a-z]\w*)(?:"[^"]*"|[^">])*>/g, '<$1>');
+
+  test.each(CONTAINER_ENDS)('one that can no longer end, since its list item or quote is over, reads as in <Md>: %s', (_case, marked) => {
+    const end = marked.indexOf('¦');
+    const content = marked.replace('¦', '');
+    const wrong: string[] = [];
+    for (const level of [{}, { presets: [untrustedPreset] }, ...(content.includes('{%') ? [] : [{ tagSyntax: false }])]) {
+      const { container, rerender, unmount } = render(<MdStream content="" {...level} />);
+      for (let length = 1; length <= content.length; length++) {
+        const written = content.slice(0, length);
+        rerender(<MdStream content={written} {...level} />);
+        const html = shown(container.innerHTML);
+        if (length < end) {
+          // The end of the comment may still come.
+          if (written.includes('<!--') && /&lt;!--|note/.test(html)) wrong.push(`${JSON.stringify(written)} shows ${bare(html)}`);
+          continue;
+        }
+        // A marker alone may still become the text of a lazy line, or the start of `-->`.
+        if (!/\w/.test(content.slice(end, length))) continue;
+        const [client, server] = htmlOf(Md, { content: written, ...level });
+        if (html !== client) wrong.push(`${JSON.stringify(written)} shows ${bare(html)}, not ${bare(client)}`);
+        if (length === content.length && htmlOf(MdStream, { content, ...level })[1] !== server) wrong.push('the server markup differs');
+      }
+      unmount();
+    }
+    expect(wrong.slice(0, 2)).toEqual([]);
+  });
+
+  test('two that never end, in two items: the first is text once its item is over, the second is still hidden', () => {
+    const { container, rerender } = render(<MdStream content={'- <!-- first\n- <!-- second'} />);
+    expect([...container.querySelectorAll('li')].map((item) => item.textContent)).toEqual(['<!-- first', '']);
+    rerender(<MdStream content={'- <!-- first\n- <!-- second\n- third'} />);
+    expect([...container.querySelectorAll('li')].map((item) => item.textContent)).toEqual(['<!-- first', '<!-- second', 'third']);
+  });
+
+  test.each([
+    ['before a heading and a list', '<!-- note\n# note\n- note\n- note\n\n', 'After.'],
+    ['in a list item, before a blank line in the item', '- a\n- <!-- note\n\n', '  b\n- c'],
+  ])('one that never ends is hidden until the next blank line, %s', (_case, hidden, rest) => {
+    const { container, rerender } = render(<MdStream content="" />);
+    for (let length = hidden.indexOf('<!--') + 4; length < hidden.length; length++) {
+      rerender(<MdStream content={hidden.slice(0, length)} />);
+      expect(container.textContent).not.toMatch(/<!--|note/);
+    }
+    for (let length = hidden.length; length <= hidden.length + rest.length; length++) {
+      const content = (hidden + rest).slice(0, length);
+      rerender(<MdStream content={content} />);
+      expect(shown(container.innerHTML)).toBe(htmlOf(Md, { content })[0]);
+    }
   });
 
   test('one that never ends hides no later paragraph', () => {

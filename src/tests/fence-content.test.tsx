@@ -98,6 +98,92 @@ describe.each(LEVELS)('the content of a vaneui fence, %s', (_level, props) => {
   });
 });
 
+/** The components of `defaultRegistry` whose look is complete without content. */
+const WITHOUT_CONTENT = ['Divider', 'Img', 'Progress', 'Spinner'];
+
+/** `X` is the component: ways to give it `true`, `false` or a number, and the same fence without that. */
+const NO_CONTENT: Same[] = [
+  ['true after the key', 'X: true', 'X:'],
+  ['true after a key with a flag', 'X lg: true', 'X lg:'],
+  ['false after the key', 'X: false', 'X:'],
+  ['a number after the key', 'X: 5', 'X:'],
+  ['true and a number as items of a list', 'X:\n  - true\n  - 5', 'X:'],
+  ['text: with true, next to a prop', 'X:\n  title: Part\n  text: true', 'X:\n  title: Part'],
+  ['children: with true, next to a prop', 'X:\n  title: Part\n  children: true', 'X:\n  title: Part'],
+  ['text: with a number, next to a prop', 'X:\n  title: Part\n  text: 5', 'X:\n  title: Part'],
+  ['text: with true in the long form', 'component: X\ntext: true', 'X:'],
+  ['children: with true in the long form', 'component: X\nchildren: true', 'X:'],
+  ['true in a Card with a list', 'Card:\n  - Text: a\n  - X: true\n  - Text: b', 'Card:\n  - Text: a\n  - X:\n  - Text: b'],
+  ['true in a Card with a map', 'Card:\n  Title: a\n  X: true\n  Text: b', 'Card:\n  - Title: a\n  - X:\n  - Text: b'],
+  ['true between two roots', 'Text: a\nX: true\nTitle: b', 'Text: a\nX:\nTitle: b'],
+];
+
+describe('a component that shows no content', () => {
+  failOnConsoleError();
+
+  const drawn: Record<string, string> = { Divider: '[role="separator"]', Img: 'img', Progress: '[role="progressbar"]', Spinner: '[role="status"]' };
+
+  describe.each(WITHOUT_CONTENT)('%s', (name) => {
+    describe.each(LEVELS)('%s', (_level, props) => {
+      test.each(NO_CONTENT)('%s: is drawn, and prints no word', (_name, yaml, without) => {
+        for (const [, renderMd] of RENDERERS) {
+          const html = markup(renderMd, yaml.replace('X', name), props);
+          const host = document.createElement('div');
+          host.innerHTML = html;
+          expect([...host.querySelectorAll(drawn[name])].map((element) => element.textContent)).toEqual(['']);
+          expect(html).toBe(markup(renderMd, without.replace('X', name), props));
+        }
+      });
+    });
+
+    test('under another name, and through renderSpec', () => {
+      const html = (spec: unknown, registry: ComponentRegistry) => renderToStaticMarkup(<>{renderSpec(spec, registry)}</>);
+      const component = defaultRegistry[name];
+      expect(html({ Rule: true }, { Rule: component })).toBe(html({ Rule: null }, { Rule: component }));
+      expect(html({ [name]: true }, { ...defaultRegistry })).toBe(html({ [name]: null }, defaultRegistry));
+    });
+
+    test('streamed one character at a time: no error card, drawn once, and no word from `true` on', () => {
+      const content = documentWith(`Card:\n  - Text: a\n  - ${name}: true\n  - Text: b`);
+      const { container, rerender } = render(<MdStream {...base} content="" />);
+      let first: Element | null = null;
+      for (let length = 1; length <= content.length; length++) {
+        const written = content.slice(0, length);
+        rerender(<MdStream {...base} content={written} />);
+        expect(container.querySelector('[data-appearance="danger"]')).toBeNull();
+        const element = container.querySelector(drawn[name]);
+        first ??= element;
+        // Once drawn, the same element stays on the page.
+        expect(element).toBe(first);
+        if (written.includes('true')) expect(element).toHaveTextContent(/^$/);
+      }
+      expect(first).not.toBeNull();
+      expect(normalize(container.innerHTML)).toBe(normalize(render(<Md {...base} content={content} />).container.innerHTML));
+    });
+  });
+
+  test.each(['Divider', 'Spinner'])('text in a %s shows, as it always did', (name) => {
+    for (const [, renderMd] of RENDERERS) expect(markup(renderMd, `${name}: words`)).toMatch(/>words</);
+  });
+
+  test("an app's own component with the name of one still gets its content", () => {
+    const own = { Divider: (props: { children?: React.ReactNode }) => <b>{props.children}</b> };
+    for (const [value, text] of [['true', 'true'], ['false', 'false'], ['5', '5']]) {
+      const { container, unmount } = render(<Md {...base} components={own} content={documentWith(`Divider: ${value}`)} />);
+      expect(container.querySelector('b')).toHaveTextContent(text);
+      unmount();
+    }
+  });
+
+  // Every component of the registry is on one side: a new one that shows no content goes in WITHOUT_CONTENT.
+  test.each(Object.keys(defaultRegistry).filter((name) => !WITHOUT_CONTENT.includes(name)))('%s shows content, so it prints true, false and a number', (name) => {
+    for (const value of ['true', 'false', '5']) {
+      const html = markup(RENDERERS[0][1], `${name}: ${value}`);
+      expect(new DOMParser().parseFromString(html, 'text/html').body.textContent).toBe(`Before.${value}The end.`);
+    }
+  });
+});
+
 describe('a flag stays a flag', () => {
   failOnConsoleError();
 
