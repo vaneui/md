@@ -42,6 +42,7 @@ It reads a few rare things in a simpler way than `<Md>` does, so there it can fi
 
 - Tables, link definitions (`[name]: /url`) and Markdoc tags over several lines are read as paragraph text.
 - A tab after a second `>` on a line is measured from the start of the line, not from the inner quote.
+- A tag indented 4 or more columns in the middle of a paragraph is expanded, also inside a comment that starts in that paragraph.
 - In a file that starts with a quote whose first line is `---`, `<Md>` reads frontmatter up to the next `---` in that quote.
 
 ## Errors

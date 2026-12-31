@@ -235,6 +235,8 @@ Card primary filled:
 
 YAML reads `9.90` as the number 9.9, so `Text: 9.90` shows 9.9. Put it in quotes to keep the zero: `Text: "9.90"`.
 
+A `Divider`, `Img`, `Progress` or `Spinner` needs no content. A number, `true` or `false` there prints nothing, so `Divider: true` is a plain divider.
+
 When a component needs other props, such as a link, use the map form. `text` is its content:
 
 ````md
@@ -290,7 +292,7 @@ children:
 
 ### Charts in a fence
 
-`@vaneui/md/charts` exports `chartsRegistry`, the thirteen charts of [`@vaneui/charts`](https://github.com/vaneui/charts) (`LineChart`, `AreaChart`, `BarChart`, `ComboChart`, `ScatterChart`, `DonutChart`, `SegmentedBar`, `FunnelChart`, `Heatmap`, `Gauge`, `StatusTracker`, `Sparkline`, `BarList`) as fence components. Install `@vaneui/charts` (any version from 0.2 to 0.5), import its stylesheet next to the VaneUI one and add the charts to the registry:
+`@vaneui/md/charts` exports `chartsRegistry`, the thirteen charts of [`@vaneui/charts`](https://github.com/vaneui/charts) (`LineChart`, `AreaChart`, `BarChart`, `ComboChart`, `ScatterChart`, `DonutChart`, `SegmentedBar`, `FunnelChart`, `Heatmap`, `Gauge`, `StatusTracker`, `Sparkline`, `BarList`) as fence components. Install `@vaneui/charts` (any version from 0.3 to 0.5), import its stylesheet next to the VaneUI one and add the charts to the registry:
 
 ```tsx
 import "@vaneui/charts/css";
@@ -334,7 +336,7 @@ DonutChart:
 ```
 ````
 
-A chart in a fence takes the props it takes in JSX, but for functions (`format` as a function, `onValueClick`, `renderTooltip`), which YAML cannot hold. `format`, `xFormat` and `sizeFormat` are options of `Intl.NumberFormat`. The `x`, `y` and `size` of a `ScatterChart` are the names of columns, or maps that also name the axis: `x: { key: spend, label: Spend }` (with `@vaneui/charts` 0.3 or newer).
+A chart in a fence takes the props it takes in JSX, but for functions (`format` as a function, `onValueClick`, `renderTooltip`), which YAML cannot hold. `format`, `xFormat` and `sizeFormat` are options of `Intl.NumberFormat`. The `x`, `y` and `size` of a `ScatterChart` are the names of columns, or maps that also name the axis: `x: { key: spend, label: Spend }`.
 
 A mistake in a fence never stops the document:
 
@@ -644,9 +646,13 @@ const highlight = prismHighlighter();
 <MdStream content={streamingText} highlight={highlight} />
 ```
 
-The output is the same as `<Md>` for the same source at every step: the source is rendered as one document in one wrapper, so a loose list keeps its numbering, `{% if %}` hides its content, and reference links, frontmatter variables, partials and a `transform` hook work across blocks.
+The output is the same as `<Md>` for the same source at every step, but for the two things below: the source is rendered as one document in one wrapper, so a loose list keeps its numbering, `{% if %}` hides its content, and reference links, frontmatter variables, partials and a `transform` hook work across blocks.
 
-Two things differ while the text grows. A comment without its end yet (`<!-- not`) is hidden, where `<Md>` shows it as text. And a `vaneui` fence shows no errors while it streams. Until its closing line arrives, its YAML is cut off anywhere (an open quote, a key without its value, a chart without its data), which `<Md>` would show as an error card. `MdStream` keeps the last content of the fence that rendered without an error instead, or nothing until the first one does, so the components grow as the YAML arrives, keep their state (an opened accordion item stays open) and the answer does not jump. It also keeps it while the last line has words but no colon yet (`- Text succ`), since those may still become a key, which would otherwise show as text inside the parent component; a string in a list shows once its line ends. Once the fence closes it renders as in `<Md>`, errors included. A stream that stops inside a fence keeps that last content; render the finished text with `<Md>` to show its errors.
+Two things differ while the text grows. When it is complete, render it with `<Md>`.
+
+An unfinished comment (`<!-- note` without its `-->`) is hidden until a blank line, or until the list item or quote it is in ends. `<Md>` shows it as text.
+
+A `vaneui` fence shows no errors while it streams. Until its closing line arrives, its YAML is cut off anywhere (an open quote, a key without its value, a chart without its data), which `<Md>` would show as an error card. `MdStream` keeps the last content of the fence that rendered without an error instead, or nothing until the first one does, so the components grow as the YAML arrives, keep their state (an opened accordion item stays open) and the answer does not jump. It also keeps it while the last line has words but no colon yet (`- Text succ`), since those may still become a key, which would otherwise show as text inside the parent component; a string in a list shows once its line ends. Once the fence closes it renders as in `<Md>`, errors included. A stream that stops inside a fence keeps that last content, and only `<Md>` shows its errors.
 
 On every update `MdStream` parses and transforms the whole source, then React renders again only the top-level blocks (a paragraph, a list, a table, a code fence) whose transformed content changed. An unchanged block keeps its DOM nodes and component state, and its code is not highlighted again. That parse takes time in proportion to the length of the source (around 10ms per 10,000 characters measured in Node), so for long outputs update once per animation frame instead of once per token.
 

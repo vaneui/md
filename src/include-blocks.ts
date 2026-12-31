@@ -133,20 +133,6 @@ function listMarkerAt(text: string, index: number): { end: number; interrupts: b
   return { end, interrupts };
 }
 
-/** `text` up to `index` as spaces, but for its `>` markers, so a closing fence can follow it. */
-function closePrefixOf(text: string, index: number): string {
-  let prefix = "";
-  let column = 0;
-  for (let i = 0; i < index; i++) {
-    const char = text[i];
-    const next = advance(column, char);
-    if (char === ">") prefix += isSpaceOrTab(text[i + 1]) || i + 1 === index ? ">" : "> ";
-    else prefix += " ".repeat(next - column);
-    column = next;
-  }
-  return prefix;
-}
-
 /** Reads a file one line at a time. `inFence` and `inComment` tell what the last line was. */
 export class BlockScanner {
   fence: OpenFence | null = null;
@@ -159,8 +145,8 @@ export class BlockScanner {
   private commentEnd = -1;
   /** For each line, the first one from there on that holds a `-->`. Made for the first comment that needs it. */
   private closers: number[] | undefined;
-  /** A line outside the containers of the comments that end on the line `end`, so each line is read once. */
-  private outside = { end: -1, containers: "", line: -1 };
+  /** By containers: the first line outside them before the `-->` on the line `end`, so each line is read once. */
+  private readonly outside = new Map<string, { end: number; line: number }>();
   /** The innermost container's last block is a paragraph that a line may continue lazily. */
   private paragraph = false;
 
@@ -215,11 +201,10 @@ export class BlockScanner {
     this.inFence = false;
 
     this.inComment = this.line <= this.commentEnd;
-    let ownStart: number | undefined;
     if (this.inComment) {
       this.whitespace();
-      if (this.line < this.commentEnd) return this.wsEnd;
-      ownStart = this.wsEnd;
+      const ownStart = this.wsEnd;
+      if (this.line < this.commentEnd) return ownStart;
       const rest = afterSpaces(text, text.indexOf(COMMENT_CLOSE) + COMMENT_CLOSE.length);
       const end = this.commentFrom(rest, containers);
       if (end !== undefined) this.commentEnd = end;
@@ -280,7 +265,8 @@ export class BlockScanner {
     if (indent < 4) {
       const fence = fenceAt(text, index);
       if (fence) {
-        this.fence = { ...fence, indent: this.wsColumn - this.quoteStart, closePrefix: closePrefixOf(text, ownStart ?? index) };
+        const closePrefix = containers.map(({ quote, width }) => (quote ? "> " : " ".repeat(width))).join("");
+        this.fence = { ...fence, indent: this.wsColumn - this.quoteStart, closePrefix };
         this.paragraph = false;
         return index;
       }
@@ -355,13 +341,13 @@ export class BlockScanner {
     if (end === lines.length) return undefined;
     if (containers.length === 0) return end;
     const key = containers.map((container) => (container.quote ? ">" : container.width)).join();
-    const { outside } = this;
-    if (outside.end === end && outside.containers === key && outside.line > this.line) return undefined;
+    const known = this.outside.get(key);
+    if (known?.end === end && known.line > this.line) return undefined;
     const ahead = new BlockScanner([]);
     ahead.containers = containers.map((container) => ({ ...container, empty: false }));
     for (let line = this.line + 1; line <= end; line++) {
       if (ahead.continueContainers(lines[line]) === containers.length) continue;
-      this.outside = { end, containers: key, line };
+      this.outside.set(key, { end, line });
       return undefined;
     }
     return end;

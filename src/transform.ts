@@ -1,6 +1,7 @@
 // Only the default export is read at run time: Node cannot import names from Markdoc's CommonJS build.
 import Markdoc, { type RenderableTreeNode, type Tag } from "@markdoc/markdoc";
 import { attributeText } from "./attributeValue";
+import { eachNode } from "./eachNode";
 
 /** Changes Markdoc's tree before it is rendered, for heading anchors, links or a table of contents. */
 export type MdTransform = (tree: RenderableTreeNode) => RenderableTreeNode;
@@ -14,7 +15,7 @@ export function visit(
   visitor: (tag: Tag) => void,
 ): void {
   if (Array.isArray(node)) {
-    for (const child of node) visit(child, test, visitor);
+    eachNode(node, (child) => visit(child as RenderableTreeNode, test, visitor));
     return;
   }
   if (!Markdoc.Tag.isTag(node)) return;
@@ -35,7 +36,11 @@ export function composeTransforms(
 /** The text a reader sees. Inline code has no children: its text is the `content` attribute. */
 function textContent(node: RenderableTreeNode): string {
   if (typeof node === "string") return node;
-  if (Array.isArray(node)) return node.map(textContent).join("");
+  if (Array.isArray(node)) {
+    let text = "";
+    eachNode(node, (child) => (text += textContent(child as RenderableTreeNode)));
+    return text;
+  }
   if (!Markdoc.Tag.isTag(node)) return "";
   if (node.children.length > 0) return textContent(node.children as RenderableTreeNode);
   const content: unknown = node.attributes?.content;
@@ -44,10 +49,9 @@ function textContent(node: RenderableTreeNode): string {
 
 /** Whether `node` holds a link: an `a` tag, or any tag with an `href` (the link renderer, `MdLink` by default). */
 function containsLink(node: RenderableTreeNode): boolean {
-  if (Array.isArray(node)) return node.some(containsLink);
-  if (!Markdoc.Tag.isTag(node)) return false;
-  if (node.name === "a" || node.attributes?.href !== undefined) return true;
-  return (node.children as RenderableTreeNode[]).some(containsLink);
+  let found = false;
+  visit(node, (tag) => tag.name === "a" || tag.attributes?.href !== undefined, () => (found = true));
+  return found;
 }
 
 /** Everything but letters, combining marks and digits of any script, `_`, whitespace and `-`. */

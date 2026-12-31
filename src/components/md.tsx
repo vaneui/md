@@ -8,6 +8,7 @@ import { mergePresets, applyPresetProps } from "../preset";
 import { defaultRendererTheme, mergeRendererTheme, type MdRendererTheme } from "../rendererTheme";
 import type { MdRenderContext } from "../renderContext";
 import { writableProps } from "../attributeValue";
+import { eachNode, MAX_RENDER_DEPTH } from "../eachNode";
 import { elementPropKeys, isReactElement, withoutTagShapes, type ElementLike } from "../tagShapes";
 
 // Only the package's own renderers receive `mdContext`, so custom components never see an unknown prop.
@@ -28,9 +29,6 @@ function isUnrenderable(child: unknown, strict: boolean): boolean {
   }
   return strict && (typeof child === "function" || typeof child === "symbol");
 }
-
-/** React renders nested lists by recursion, so app data a few thousand levels deep overflows the stack. */
-const MAX_RENDER_DEPTH = 100;
 
 /** `child`, or `null` where React cannot render it. Copies a list only when something in it changes. */
 function renderable(child: unknown, strict: boolean, depth = 0): unknown {
@@ -92,13 +90,17 @@ const PART_OF_A_LINE: ReadonlySet<unknown> = new Set([
   "MdInline", "MdText", "MdStrong", "MdEm", "MdS", "MdLink", "a", "b", "em", "i", "s", "small", "span", "strong",
 ]);
 
-/** How many words, images and other inline elements `node` puts on a line, a text counting once. */
-function lineItems(node: unknown): number {
-  if (Array.isArray(node)) return node.reduce<number>((count, child) => count + lineItems(child), 0);
-  if (typeof node === "string") return node.trim() === "" ? 0 : 1;
-  if (typeof node === "number") return 1;
-  if (!Markdoc.Tag.isTag(node) || NOT_ON_THE_LINE.has(node.name)) return 0;
-  return PART_OF_A_LINE.has(node.name) ? lineItems(node.children) : 1;
+/** How many words, images and other inline elements `nodes` put on a line, a text counting once. */
+function lineItems(nodes: readonly unknown[]): number {
+  let count = 0;
+  eachNode(nodes, (node) => {
+    if (typeof node === "string") count += node.trim() === "" ? 0 : 1;
+    else if (typeof node === "number") count++;
+    else if (Markdoc.Tag.isTag(node) && !NOT_ON_THE_LINE.has(node.name)) {
+      count += PART_OF_A_LINE.has(node.name) ? lineItems(node.children ?? []) : 1;
+    }
+  });
+  return count;
 }
 
 /** The settings of an image that has something next to it, which @vaneui/ui would put on a line of its own. */

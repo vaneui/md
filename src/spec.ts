@@ -245,7 +245,7 @@ function holdsInstance(value: unknown, depth = 0, seen = new Set<object>()): boo
 /** Drops a `theme` that is no component theme, and a map in a prop the component renders as content. */
 function applyLibraryRules(props: Record<string, unknown>, library: LibraryComponent): void {
   if (Object.prototype.hasOwnProperty.call(props, "theme") && !isComponentTheme(props.theme)) delete props.theme;
-  for (const name of library.contentProps) {
+  for (const name of library.contentProps ?? []) {
     if (Object.prototype.hasOwnProperty.call(props, name) && !isNodeData(props[name])) delete props[name];
   }
 }
@@ -331,22 +331,20 @@ function contentText(value: unknown): string | undefined {
 function expandItem(item: unknown): unknown[] {
   if (Array.isArray(item)) return item.flatMap(expandItem);
   // A class instance stays as it is: walked as a map, a date would become `{}`.
-  if (!isPlainObject(item)) return [contentText(item) ?? item];
+  if (!isPlainObject(item)) return [item];
   if ("component" in item) return [Object.fromEntries(expandProps(item))];
   const components = Object.entries(item).filter(([key]) => isComponentKey(key));
   return components.length > 0 ? components.map(([key, value]) => expandComponent(key, value)) : [item];
 }
 
-/** The children `value` stands for: text, or a list of nodes. Anything else is no content and stays as it is. */
+/** The children `value` stands for: a list of nodes for a list or a map. Anything else stays as it is. */
 function expandContent(value: unknown): unknown {
-  return Array.isArray(value) || isPlainObject(value) ? expandItem(value) : contentText(value) ?? value;
+  return Array.isArray(value) || isPlainObject(value) ? expandItem(value) : value;
 }
 
 /** The entries of a component's map. Only its content is expanded: a prop may hold data with capital keys. */
 function expandProps(map: Record<string, unknown>): [string, unknown][] {
-  const entries = Object.entries(map).map(([key, value]): [string, unknown] =>
-    key === "children" ? [key, expandContent(value)] : key === "text" ? [key, contentText(value) ?? value] : [key, value],
-  );
+  const entries = Object.entries(map).map(([key, value]): [string, unknown] => [key, key === "children" ? expandContent(value) : value]);
   if (!entries.some(([key]) => isComponentKey(key))) return entries;
   const props: [string, unknown][] = [];
   const children: unknown[] = [];
@@ -366,18 +364,37 @@ function expandComponent(head: string, value: unknown): Record<string, unknown> 
     entries.push(...expandProps(value));
   } else {
     const content = expandContent(value);
-    if (typeof content === "string" || Array.isArray(content)) entries.push(["children", content]);
+    if (Array.isArray(content) || contentText(content) !== undefined) entries.push(["children", content]);
   }
   // Not by assignment, which would read a `__proto__` key as the prototype.
   return Object.fromEntries(entries);
 }
 
-/** Turns shorthand (`Card primary: ...`) into component specs: a list of them for several components. */
-export function expandShorthand(node: unknown): unknown {
+/** `expandShorthand` with the numbers and booleans among the content as YAML read them. */
+function expandSpec(node: unknown): unknown {
   if (Array.isArray(node)) return node.flatMap(expandItem);
   if (!isPlainObject(node)) return node;
   const nodes = expandItem(node);
   return nodes.length === 1 ? nodes[0] : nodes;
+}
+
+/** A node of an expanded spec, its content as text. */
+function withTextContent(node: unknown): unknown {
+  if (!isPlainObject(node)) return contentText(node) ?? node;
+  if (!("component" in node)) return node;
+  return Object.fromEntries(
+    Object.entries(node).map(([key, value]) => {
+      if (key !== "children" && key !== "text") return [key, value];
+      return [key, Array.isArray(value) ? value.map(withTextContent) : contentText(value) ?? value];
+    }),
+  );
+}
+
+/** Turns shorthand (`Card primary: ...`) into component specs: a list of them for several components. */
+export function expandShorthand(node: unknown): unknown {
+  const spec = expandSpec(node);
+  if (Array.isArray(spec)) return spec.map(withTextContent);
+  return isPlainObject(spec) ? withTextContent(spec) : spec;
 }
 
 export interface RenderSpecOptions {
@@ -399,7 +416,7 @@ export function renderSpec(
   const depth = options.depth ?? 0;
   if (depth > MAX_SPEC_DEPTH) return null;
   if (depth > 0) return renderNode(spec, registry, depth, key, sanitize);
-  const expanded = expandShorthand(spec);
+  const expanded = expandSpec(spec);
   if (!Array.isArray(expanded)) return renderNode(expanded, registry, depth, key, sanitize);
   return expanded.map((root, index) => renderNode(root, registry, depth, index, sanitize));
 }
@@ -432,15 +449,15 @@ function renderNode(
   const library = libraryComponent(Component);
   if (library) applyLibraryRules(safeProps, library);
 
-  let resolvedChildren: React.ReactNode = null;
+  // `Divider: true` only says that the divider is there.
+  const isContent = (value: unknown) => !library?.withoutContent || (typeof value !== "boolean" && typeof value !== "number");
+  let resolvedChildren: React.ReactNode;
   if (Array.isArray(children)) {
-    resolvedChildren = children.map((c, i) =>
+    resolvedChildren = children.filter(isContent).map((c, i) =>
       renderSpec(c, registry, { key: i, depth: depth + 1, sanitize }),
     );
-  } else if (typeof children === "string") {
-    resolvedChildren = children;
-  } else if (typeof text === "string") {
-    resolvedChildren = text;
+  } else {
+    resolvedChildren = [children, text].filter(isContent).map(contentText).find((shown) => shown !== undefined) ?? null;
   }
 
   // The node's own id, so an editor can move it without a remount.

@@ -3,6 +3,7 @@ import React from "react";
 import { finishMd, isPlainData, prepareMd, renderTree, type PreparedMd } from "./components/md";
 import { withProviders } from "./components/md-client";
 import { RendererThemeContext } from "./context";
+import { eachNode } from "./eachNode";
 import type { MdRenderContext } from "./renderContext";
 import { fenceSpec } from "./fenceSpec";
 import { specError } from "./specError";
@@ -117,14 +118,14 @@ function writingKey(source: string): boolean {
 /** The child indexes from the root to the last tag of a `vaneui` fence with this content, in document order. */
 function fencePath(tree: RenderableTreeNodes, content: unknown): number[] | undefined {
   let found: number[] | undefined;
-  const walk = (node: RenderableTreeNodes, path: number[]) => {
+  const walk = (node: unknown, path: number[]) => {
     if (Array.isArray(node)) {
-      node.forEach((child, index) => walk(child, [...path, index]));
+      eachNode(node, (child, indexes) => walk(child, [...path, ...indexes]));
       return;
     }
     if (!Markdoc.Tag.isTag(node)) return;
     if (node.attributes.language === "vaneui" && node.attributes.content === content) found = path;
-    if (Array.isArray(node.children)) node.children.forEach((child, index) => walk(child, [...path, index]));
+    if (Array.isArray(node.children)) walk(node.children, path);
   };
   walk(tree, []);
   return found;
