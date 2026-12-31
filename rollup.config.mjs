@@ -5,7 +5,7 @@ import peerDepsExternal from 'rollup-plugin-peer-deps-external';
 
 /** Internal modules and tests, whose declaration files stay out of dist. Add a new internal module here. */
 const privateDeclarations =
-  /^(?:attributeValue|include-paths|include-blocks|trimNewlines|setupTests|fenceCheck|specComponent|specError|styleMap|tagShapes|tags|tokenizer)\.d\.ts$|^tests\//;
+  /^(?:attributeValue|comments|eachNode|fenceSpec|include-paths|include-blocks|trimNewlines|setupTests|fenceCheck|specComponent|specError|styleMap|tagShapes|tags|tokenizer)\.d\.ts$|^tests\//;
 
 const dropPrivateDeclarations = () => ({
   name: 'drop-private-declarations',

@@ -3,14 +3,16 @@ import React from "react";
 import { finishMd, isPlainData, prepareMd, renderTree, type PreparedMd } from "./components/md";
 import { withProviders } from "./components/md-client";
 import { RendererThemeContext } from "./context";
+import { eachNode } from "./eachNode";
 import type { MdRenderContext } from "./renderContext";
+import { fenceSpec } from "./fenceSpec";
 import { specError } from "./specError";
-import { splitBlocks } from "./splitBlocks";
+import { splitBlocks, type SplitBlocksOptions } from "./splitBlocks";
 import type { MdProps } from "./types";
 
 /** The top-level blocks of streaming Markdown (see `splitBlocks`), split again only when `content` changes. */
-export function useMdStream(content: string): string[] {
-  return React.useMemo(() => splitBlocks(content), [content]);
+export function useMdStream(content: string, { tagSyntax }: SplitBlocksOptions = {}): string[] {
+  return React.useMemo(() => splitBlocks(content, { tagSyntax }), [content, tagSyntax]);
 }
 
 /** Nesting past which two values count as different, so data that refers to itself cannot loop. */
@@ -116,14 +118,14 @@ function writingKey(source: string): boolean {
 /** The child indexes from the root to the last tag of a `vaneui` fence with this content, in document order. */
 function fencePath(tree: RenderableTreeNodes, content: unknown): number[] | undefined {
   let found: number[] | undefined;
-  const walk = (node: RenderableTreeNodes, path: number[]) => {
+  const walk = (node: unknown, path: number[]) => {
     if (Array.isArray(node)) {
-      node.forEach((child, index) => walk(child, [...path, index]));
+      eachNode(node, (child, indexes) => walk(child, [...path, ...indexes]));
       return;
     }
     if (!Markdoc.Tag.isTag(node)) return;
     if (node.attributes.language === "vaneui" && node.attributes.content === content) found = path;
-    if (Array.isArray(node.children)) node.children.forEach((child, index) => walk(child, [...path, index]));
+    if (Array.isArray(node.children)) walk(node.children, path);
   };
   walk(tree, []);
   return found;
@@ -146,15 +148,15 @@ function replaceAt(tree: RenderableTreeNodes, path: number[], replacement: Rende
 }
 
 function fenceRenders(content: string, mdContext: MdRenderContext): boolean {
-  let spec: unknown;
   try {
-    spec = mdContext.parseFrontmatter?.(content);
+    const spec = mdContext.parseFrontmatter && fenceSpec(content, mdContext.parseFrontmatter);
+    // Text or nothing: the key of the first component is still being written.
+    if (typeof spec !== "object" || spec === null) return false;
+    return specError(spec, mdContext.registry, mdContext.sanitize) === undefined;
   } catch {
+    // YAML cut off anywhere, or a list that holds itself.
     return false;
   }
-  // Text or nothing: the key of the first component is still being written.
-  if (typeof spec !== "object" || spec === null || Array.isArray(spec)) return false;
-  return specError(spec, mdContext.registry, mdContext.sanitize) === undefined;
 }
 
 /** The fence `MdStream` holds: where it starts in the source, and its last tag that rendered without an error. */
@@ -189,7 +191,7 @@ function holdOpenFence(prepared: PreparedMd, mdContext: MdRenderContext, held: R
 /** `<Md>` for text that grows: the same output, but only the changed blocks render again. */
 export const MdStream: React.FC<MdProps> = (props) => {
   const inheritedTheme = React.useContext(RendererThemeContext);
-  const prepared = prepareMd(props, inheritedTheme);
+  const prepared = prepareMd(props, inheritedTheme, true);
   // Props such as `rendererTheme` and `config` are often new objects with the same content on every render.
   const mdContext = useSame(prepared.mdContext);
   const components = useSame(prepared.components);

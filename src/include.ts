@@ -465,19 +465,19 @@ function hasAllowedExtension(file: string, session: Session): boolean {
 interface ScannedLines {
   /** Where each line's own text starts (see `BlockScanner.scan`); before it, tabs may be expanded. */
   starts: number[];
-  /** The include tag on each line, or null. Tags in fenced code are left alone. */
+  /** The include tag on each line, or null. Tags in fenced code and in comments are left alone. */
   tags: Array<IncludeTag | null>;
   /** The fence the file leaves open, if any. */
   fence: OpenFence | null;
 }
 
 function scanLines(lines: readonly string[], start: number, findTags: boolean): ScannedLines {
-  const scanner = new BlockScanner();
+  const scanner = new BlockScanner(lines.slice(start));
   const starts: number[] = [];
   const tags: Array<IncludeTag | null> = [];
   for (let i = start; i < lines.length; i++) {
-    starts.push(scanner.scan(lines[i]));
-    tags.push(findTags && !scanner.inFence ? matchIncludeTag(lines[i]) : null);
+    starts.push(scanner.scan());
+    tags.push(findTags && !scanner.inFence && !scanner.inComment ? matchIncludeTag(lines[i]) : null);
   }
   return { starts, tags, fence: scanner.fence };
 }

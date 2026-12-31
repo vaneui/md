@@ -663,11 +663,12 @@ This is a paragraph with [a link](https://example.com).
       expect(screen.getByText('After.')).toBeInTheDocument();
     });
 
-    it('root-level array spec is silently skipped', () => {
+    it('a root-level list of strings shows its text, as a root-level string does', () => {
       const content = '```vaneui\n- one\n- two\n```\n\nAfter.';
-      render(
+      const { container } = render(
         <Md content={content} parseFrontmatter={parseYaml} components={defaultRegistry} />
       );
+      expect(container.textContent).toMatch(/one\s*two/);
       expect(screen.getByText('After.')).toBeInTheDocument();
     });
 

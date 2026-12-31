@@ -59,8 +59,11 @@ describe('renderSpec — direct unit tests', () => {
     expect(renderSpec({ component: 123 } as any, registry)).toBeNull();
   });
 
-  it('returns null for top-level array spec (children must be wrapped)', () => {
-    expect(renderSpec([{ component: 'Plain' }] as any, registry)).toBeNull();
+  it('renders every component of a top-level list, and of a map with a component per key', () => {
+    const text = (spec: unknown) => render(<>{renderSpec(spec, registry)}</>).container.textContent;
+    expect(text([{ component: 'Plain', text: 'a' }, { Plain: 'b' }])).toBe('ab');
+    expect(text({ Plain: 'a', 'Plain lg': 'b' })).toBe('ab');
+    expect(text([])).toBe('');
   });
 
   it('returns a valid React element for a registered component', () => {

@@ -8,10 +8,84 @@ the release commit.
 
 ## Unreleased
 
+### Added
+
+- `SegmentedBar`, the thirteenth chart of `@vaneui/charts`, works in a `vaneui` fence.
+- A `ScatterChart` in a fence takes `sizeFormat`, and names its axes with `x: { key: spend, label: Spend }`
+  (`y` and `size` too), as `@vaneui/charts` 0.3 does.
+- A map in a fence can hold components next to props: `Card:` with the keys `id: plan`, `Title: Pro` and
+  `Text: For a team` is a card with an id, a title and a text. Before, such a key took the place of the
+  card, or React logged errors.
+- A fence can hold several components, one after the other or as a list. Before, it rendered nothing.
+  `renderSpec` returns a list for such a spec.
+- Your highlighter gets what stands after the language of a code block as its third argument, `meta`:
+  `title="app.tsx" {2}` in ` ```tsx title="app.tsx" {2} `. The type promised it, but it was never passed.
+- `splitBlocks` and `useMdStream` take `{ tagSyntax: false }`, for text you render with
+  `<Md tagSyntax={false}>`. Without it they could split such text in other places than `<Md>` does.
+
 ### Changed
 
+- HTML comments (`<!-- note -->`) are left out of the page. They were printed as text, so a private note
+  in a Markdown file reached the readers. In inline code and code blocks they still show. `resolveIncludes`
+  does not expand a tag inside a comment.
+- `MdStream` hides a comment that has no end yet, until a blank line or the end of the list item or quote it
+  is in. `<Md>` shows it as text, so render the finished text with `<Md>`.
+- The blocks inside a list item (a second paragraph, a code block, a table, a quote) have space between
+  them: 8px, as between the items, with `@vaneui/md/styles`. They were glued together. The text of the item becomes a paragraph
+  (`<p>`) when such a block follows it. Every item has the class `vaneui-md-item`, and
+  `--md-item-space` sets the space.
+- An image in a sentence stays on the line, and a row of badges stays a row. Each image took a line of its
+  own. An image alone in its paragraph looks as before. To change it, use `rendererTheme.mdImage`.
+- Charts in a fence need `@vaneui/charts` 0.3, 0.4 or 0.5, which npm now installs next to this package
+  without an error. 0.1, the only version it took before, is dropped: `@vaneui/md/charts` does not load with
+  it. 0.2 is left out because a `ScatterChart` with named axes stops the whole page there.
+- `expandShorthand` gives a list for a map with several components. It leaves a map in a prop as you wrote
+  it: `{ hero: { Card: "Hi" } }` had its `Card` turned into a component.
+- Tables and error cards no longer carry the class `my-4`. In an app with its own Tailwind build it made
+  the space around them larger than around other blocks (36px, not 20px).
+- The document gets `noGap` from `defaultRendererTheme.mdDocument`, no longer from the renderer, so
+  `rendererTheme={{ mdDocument: { gap: true } }}` works without a warning. If you give a
+  `RendererThemeContext.Provider` a theme of your own, spread `defaultRendererTheme` into it, or the
+  document gets a gap on top of the space from the stylesheet.
+- A plain code block (no highlighter) follows the size of its card, as highlighted code does:
+  `rendererTheme={{ mdFence: { lg: true } }}` makes the code larger too. It was always 14px, which it
+  still is by default.
+- The bold word "Error:" in an error follows `rendererTheme.mdStrong`, and an error card keeps the class
+  you set in `rendererTheme.mdError`.
+- The types of `rendererTheme` no longer offer `tag` for paragraphs, headings, text, bold, italic,
+  struck-through text and errors in a line. It never did anything there.
+- `config.nodes` takes Markdoc's own `Schema` type, so a node you write as a Markdoc schema, or make from
+  `Markdoc.nodes`, type-checks. An attribute type in lower case (`type: "string"`), which Markdoc does not
+  know, no longer does: write `type: String`.
+- A bullet list no longer passes `listDisc` to its `List`, whose default it is. Nested lists look as before.
 - The package is smaller: comments in the shipped code and types are one line each. The props of `<Md>`
   and the options of `resolveIncludes` keep a one-line hint in your editor, and the README has the rest.
+
+### Fixed
+
+- A number, `true` or `false` as the content of a component in a fence shows as text: `Badge success: 12`,
+  `Text: 5`, `Text: true`. It was left out without a word, so a price or a count disappeared. YAML reads
+  `9.90` as 9.9: put it in quotes to keep the zero. In a `Divider`, `Img`, `Progress` or `Spinner`, which
+  need no content, it is still left out: `Divider: true` is a plain divider.
+- Charts keep their on/off props under the untrusted policy: `chartFenceProps` now holds `stacked`,
+  `noGrid`, `noLegend` and the others. Before, `BarChart stacked` was drawn as grouped bars.
+- A `sizeFormat` that `Intl.NumberFormat` rejects no longer stops the whole document. It is dropped, like
+  `format`.
+- `collapseShorthand` keeps text, numbers and `false` among the children of a component. An editor that
+  saved a fence through it turned the text `hello` into a map of its letters.
+- The `styles` of a preset arrive as written in the server HTML on React 18, where `>`, `"` and `&` came
+  out as `&gt;`, `&quot;` and `&amp;` and those rules did not apply until the page had loaded its scripts.
+  A `</style` in them cannot end the style sheet.
+- A document that starts with a byte order mark (as some editors save it) keeps its first heading. It was
+  read as a paragraph.
+- A numbered list that starts at 0 shows 0. It started at 1.
+- `headingAnchors`, `rewriteLinks` and `visit` no longer throw on data that holds lists nested thousands of
+  levels deep. They stop 100 lists deep, as the page does.
+- `MdStream` no longer throws on a `vaneui` fence whose YAML holds itself (`Card: &a [*a]`) while it
+  streams. `<Md>` shows an error card for it, as before.
+- The README no longer tells you to call `parseMarkdown`, which the package does not export. It lists what
+  Markdown `<Md>` reads, and all props of `<Md>`. The rare cases of `resolveIncludes` moved to
+  `docs/includes.md`.
 
 ## 1.7.2
 

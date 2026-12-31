@@ -34,7 +34,9 @@ export function isComponentTheme(value: unknown): boolean {
 /** What the package knows of a `@vaneui/ui` component it hands to `vaneui` fences. */
 export interface LibraryComponent {
   /** Props the component renders as children, such as a `ListItem`'s `icon`. */
-  readonly contentProps: readonly string[];
+  readonly contentProps?: readonly string[];
+  /** Its look is complete without content, so `Divider: true` only says that it is there. */
+  readonly withoutContent?: boolean;
 }
 
 const LIBRARY: unique symbol = Symbol.for("@vaneui/md/libraryComponents");
@@ -45,15 +47,15 @@ function libraryComponents(): WeakMap<object, LibraryComponent> {
   return (holder[LIBRARY] ??= new WeakMap());
 }
 
-/** Records `components` as library components, with the content props `contentProps` lists for some. Internal. */
+/** Records `components` as library components, with what `details` says about some. Internal. */
 export function markLibraryComponents(
   components: Iterable<unknown>,
-  contentProps: ReadonlyMap<unknown, readonly string[]> = new Map(),
+  details: ReadonlyMap<unknown, LibraryComponent> = new Map(),
 ): void {
   const library = libraryComponents();
   for (const component of components) {
     if ((typeof component !== "function" && typeof component !== "object") || component === null) continue;
-    library.set(component, { contentProps: contentProps.get(component) ?? [] });
+    library.set(component, details.get(component) ?? {});
   }
 }
 

@@ -10,6 +10,7 @@ import {
   Heatmap,
   LineChart,
   ScatterChart,
+  SegmentedBar,
   Sparkline,
   StatusTracker,
 } from "@vaneui/charts";
@@ -136,6 +137,9 @@ function keysOf(value: unknown): (string | Record<string, unknown>)[] | undefine
   return keys.length > 0 ? keys : undefined;
 }
 
+/** One data key, or a `{ key, label }` map that names it. */
+const keyOf = (value: unknown): string | Record<string, unknown> | undefined => keysOf([value])?.[0];
+
 /** Number format options `Intl.NumberFormat` accepts, or `undefined`. */
 function formatOf(value: unknown, locale: string | undefined): Record<string, unknown> | undefined {
   if (!isPlainObject(value)) return undefined;
@@ -223,8 +227,9 @@ function sharedProps(props: Props): Props {
   const locale = localeOf(props.locale);
   out.locale = locale;
   out.format = formatOf(props.format, locale);
-  // A ScatterChart's number format for its x axis, checked like `format`.
+  // A ScatterChart's formats for its x axis and its sizes.
   out.xFormat = formatOf(props.xFormat, locale);
+  out.sizeFormat = formatOf(props.sizeFormat, locale);
   // The chart's name must be text: React throws on a map as the caption.
   out["aria-label"] = attributeValue(props["aria-label"]);
   out.timeZone = timeZoneOf(props.timeZone);
@@ -261,19 +266,19 @@ function cartesian(chart: string, lists: string[]) {
 
 function scatter(props: Props): Prepared {
   const data = rowsOf(props.data);
-  const x = toKey(props.x);
-  const y = toKey(props.y);
+  const x = keyOf(props.x);
+  const y = keyOf(props.y);
   if (!data || x === undefined || y === undefined) {
     return { error: needs("ScatterChart", `${ROWS}, and \`x\` and \`y\`, the keys of the two numbers`) };
   }
   const out = sharedProps(props);
-  Object.assign(out, { data, x, y });
-  for (const name of ["size", "group", "label"]) {
-    const key = toKey(props[name]);
-    if (key === undefined) delete out[name];
-    else out[name] = key;
+  const group = toKey(props.group);
+  const label = toKey(props.label);
+  const named = { data: withLabelCells(data, [label, group]), x, y, size: keyOf(props.size), group, label };
+  for (const [name, value] of Object.entries(named)) {
+    if (value === undefined) delete out[name];
+    else out[name] = value;
   }
-  withLabelCells(data, [out.label as string | undefined, out.group as string | undefined]);
   return { props: out };
 }
 
@@ -365,13 +370,18 @@ export const chartsRegistry: ComponentRegistry = {
   DonutChart: fenceChart("DonutChart", DonutChart, items("DonutChart")),
   FunnelChart: fenceChart("FunnelChart", FunnelChart, items("FunnelChart")),
   BarList: fenceChart("BarList", BarList, items("BarList")),
+  SegmentedBar: fenceChart("SegmentedBar", SegmentedBar, items("SegmentedBar")),
   StatusTracker: fenceChart("StatusTracker", StatusTracker, statusTracker),
   Sparkline: fenceChart("Sparkline", Sparkline, sparkline),
   Gauge: fenceChart("Gauge", Gauge, gauge),
 };
 
-/** The charts' data props. Add them to `allowedProps` to keep charts under `strictSanitizePolicy`. */
+/** The charts' own props. Add them to `allowedProps` to keep charts under `strictSanitizePolicy`. */
 export const chartFenceProps: readonly string[] = [
   "data", "x", "y", "size", "group", "label", "series", "bars", "lines", "columns", "value",
-  "format", "xFormat", "locale", "timeZone", "min", "max", "height", "highlight", "referenceLines", "referenceRanges", "strings",
+  "format", "xFormat", "sizeFormat", "locale", "timeZone", "min", "max", "height", "highlight", "referenceLines",
+  "referenceRanges", "strings",
+  "curveSmooth", "curveLinear", "curveStep", "stacked", "horizontal", "area", "dots", "noGradient", "monochrome", "animate",
+  "noGrid", "noXAxis", "noYAxis", "logScale", "timeAxis", "noLabels", "noTooltip",
+  "legend", "noLegend", "legendToggle", "inlineLegend",
 ];

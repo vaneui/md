@@ -7,7 +7,7 @@ import Markdoc, {
   type ValidationError,
 } from "@markdoc/markdoc";
 import type { MdPartial } from "./types";
-import { tokenize, type Token } from "./tokenizer";
+import { CLOSE as TAG_CLOSE, findTagEnd, OPEN as TAG_OPEN, tokenize, type Token } from "./tokenizer";
 
 // Markdown cannot read these keys, and the tag drops them from `variables`, so it cannot set them.
 
@@ -122,17 +122,59 @@ export interface ParseMarkdownOptions {
   selfClosingTags?: readonly string[];
   /** `false` leaves `{% ... %}` in the text. Default: `true`. */
   tagSyntax?: boolean;
+  /** Hides a comment the source ends in, which `MdStream` may still be receiving. */
+  streaming?: boolean;
+}
+
+/** Markdoc drops the 0 an ordered list starts at, since it is falsy, so it goes through the parse as text. */
+const ZERO = "0";
+
+function keepZeroStart(tokens: Token[]): boolean {
+  let found = false;
+  for (const { type, attrs } of tokens) {
+    const start = type === "ordered_list_open" ? attrs?.find(([name]) => name === "start") : undefined;
+    if (!start || Number(start[1]) !== 0) continue;
+    start[1] = ZERO;
+    found = true;
+  }
+  return found;
+}
+
+/** The text after a fence's language, without the annotation: `title="x" {1,3}`. */
+function fenceMeta(info: string, tagSyntax: boolean): string {
+  const open = tagSyntax ? info.indexOf(TAG_OPEN) : -1;
+  const end = open < 0 ? null : findTagEnd(info, open);
+  const written = open < 0 ? info : info.slice(0, open) + (end === null ? "" : info.slice(end + TAG_CLOSE.length));
+  return written.replace(/^[^ ]*/, "").trim();
+}
+
+/** Markdoc reads the language alone, so the rest of the info goes with the fence's annotation. */
+function addFenceMeta(tokens: Token[], tagSyntax: boolean): void {
+  for (const token of tokens) {
+    if (token.type !== "fence" || !token.info) continue;
+    const value = fenceMeta(token.info, tagSyntax);
+    if (value === "") continue;
+    const meta = { type: "attribute", name: "meta", value };
+    token.meta = { ...token.meta, attributes: [meta, ...(token.meta?.attributes ?? [])] };
+  }
 }
 
 /** `Markdoc.parse`, but `include` and `partial` take no children and an open tag ends with its container. */
 export function parseMarkdown(source: string, options: ParseMarkdownOptions = {}): Node {
-  return Markdoc.parse(markdownTokens(source, options), options.file);
+  const tokens = markdownTokens(source, options);
+  addFenceMeta(tokens, options.tagSyntax !== false);
+  const startsAtZero = keepZeroStart(tokens);
+  const document = Markdoc.parse(tokens, options.file);
+  if (startsAtZero) {
+    for (const node of document.walk()) if (node.type === "list" && node.attributes.start === ZERO) node.attributes.start = 0;
+  }
+  return document;
 }
 
 /** The tokens `parseMarkdown` builds the document from: self-closing tags applied, open tags closed. */
 export function markdownTokens(source: string, options: Omit<ParseMarkdownOptions, "file"> = {}): Token[] {
-  const { selfClosingTags = SELF_CLOSING_TAGS, tagSyntax } = options;
-  let tokens = tokenize(source, { tagSyntax });
+  const { selfClosingTags = SELF_CLOSING_TAGS, tagSyntax, streaming } = options;
+  let tokens = tokenize(source, { tagSyntax, streaming });
   if (selfClosingTags.length > 0) tokens = selfCloseTags(tokens, new Set(selfClosingTags));
   return closeOpenTags(tokens, false);
 }

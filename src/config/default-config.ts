@@ -1,4 +1,4 @@
-import type { Node, RenderableTreeNodes, Schema } from "@markdoc/markdoc";
+import Markdoc, { type Config, type Node, type RenderableTreeNodes, type Schema } from "@markdoc/markdoc";
 import { MdNodesConfig, MdComponents } from "../types";
 import * as Components from "../components/md-components";
 import { includeTag, partialTag, transformError, transformLink } from "../tags";
@@ -33,6 +33,8 @@ export const defaultNodesConfig: MdNodesConfig = {
     attributes: {
       content: { type: String },
       language: { type: String },
+      // What follows the language on the opening line, for the highlighter.
+      meta: { type: String },
     },
   },
   blockquote: {
@@ -48,6 +50,7 @@ export const defaultNodesConfig: MdNodesConfig = {
   },
   item: {
     render: "MdItem",
+    transform: transformItem,
   },
   table: {
     render: "MdTable",
@@ -118,6 +121,17 @@ export const defaultNodesConfig: MdNodesConfig = {
     transform: transformError,
   },
 };
+
+/** Puts the text of an item in paragraphs when a block sits next to it, or the two would have no space between them. */
+function transformItem(node: Node, config: Config): RenderableTreeNodes {
+  const spaced = node.children.some((child) => child.type !== "inline" && child.type !== "list");
+  const blocks = node.children.map((child) =>
+    spaced && child.type === "inline" ? new Markdoc.Ast.Node("paragraph", {}, [child]) : child,
+  );
+  const children = new Markdoc.Ast.Node("item", {}, blocks).transformChildren(config);
+  const render = node.findSchema(config)?.render;
+  return render ? new Markdoc.Tag(render, node.transformAttributes(config), children) : children;
+}
 
 /** Whether Markdoc's transform waits for `value`: a promise, or another object with a `then` method. */
 function isThenable(value: unknown): boolean {

@@ -8,6 +8,7 @@ import { mergePresets, applyPresetProps } from "../preset";
 import { defaultRendererTheme, mergeRendererTheme, type MdRendererTheme } from "../rendererTheme";
 import type { MdRenderContext } from "../renderContext";
 import { writableProps } from "../attributeValue";
+import { eachNode, MAX_RENDER_DEPTH } from "../eachNode";
 import { elementPropKeys, isReactElement, withoutTagShapes, type ElementLike } from "../tagShapes";
 
 // Only the package's own renderers receive `mdContext`, so custom components never see an unknown prop.
@@ -28,9 +29,6 @@ function isUnrenderable(child: unknown, strict: boolean): boolean {
   }
   return strict && (typeof child === "function" || typeof child === "symbol");
 }
-
-/** React renders nested lists by recursion, so app data a few thousand levels deep overflows the stack. */
-const MAX_RENDER_DEPTH = 100;
 
 /** `child`, or `null` where React cannot render it. Copies a list only when something in it changes. */
 function renderable(child: unknown, strict: boolean, depth = 0): unknown {
@@ -60,8 +58,6 @@ const reactWith = (mdContext: MdRenderContext) => ({
   }) as typeof React.createElement,
 });
 
-type ReactShape = ReturnType<typeof reactWith>;
-
 /** A Markdoc tag as the renderer reads it. */
 interface TagLike {
   name: unknown;
@@ -83,8 +79,39 @@ function refOf(element: ElementLike): unknown {
   return descriptor && "value" in descriptor ? descriptor.value : undefined;
 }
 
+/** Blocks and line breaks: an image next to one still stands alone. */
+const NOT_ON_THE_LINE: ReadonlySet<unknown> = new Set([
+  "MdDocument", "MdHeading", "MdParagraph", "MdHr", "MdFence", "MdBlockquote", "MdList", "MdItem", "MdTable", "MdThead",
+  "MdTbody", "MdTr", "MdTd", "MdTh", "MdError", "MdHardbreak", "MdSoftbreak",
+]);
+
+/** Elements around a part of a line, such as the link of a badge. */
+const PART_OF_A_LINE: ReadonlySet<unknown> = new Set([
+  "MdInline", "MdText", "MdStrong", "MdEm", "MdS", "MdLink", "a", "b", "em", "i", "s", "small", "span", "strong",
+]);
+
+/** How many words, images and other inline elements `nodes` put on a line, a text counting once. */
+function lineItems(nodes: readonly unknown[]): number {
+  let count = 0;
+  eachNode(nodes, (node) => {
+    if (typeof node === "string") count += node.trim() === "" ? 0 : 1;
+    else if (typeof node === "number") count++;
+    else if (Markdoc.Tag.isTag(node) && !NOT_ON_THE_LINE.has(node.name)) {
+      count += PART_OF_A_LINE.has(node.name) ? lineItems(node.children ?? []) : 1;
+    }
+  });
+  return count;
+}
+
+/** The settings of an image that has something next to it, which @vaneui/ui would put on a line of its own. */
+const onTheLine = (mdContext: MdRenderContext): MdRenderContext => ({
+  ...mdContext,
+  theme: mergeRendererTheme({ mdImage: { inlineBlock: true } }, mdContext.theme),
+});
+
 /** Markdoc's React renderer, but it recreates a React element in an attribute, which Markdoc copies and breaks. */
-function renderWith(tree: RenderableTreeNodes, react: ReactShape, components: Record<string, unknown>): unknown {
+function renderWith(tree: RenderableTreeNodes, mdContext: MdRenderContext, components: Record<string, unknown>): unknown {
+  const react = reactWith(mdContext);
   // `depth` counts the objects and lists around a value, which stops the walk at `MAX_RENDER_DEPTH`.
   const deepRender = (value: unknown, depth: number): unknown => {
     if (value == null || typeof value !== "object" || depth >= MAX_RENDER_DEPTH) return value;
@@ -118,18 +145,20 @@ function renderWith(tree: RenderableTreeNodes, react: ReactShape, components: Re
   };
 
   // `depth` counts the lists around a child since the nearest tag: deeper than `MAX_RENDER_DEPTH` they render as nothing.
-  const render = (node: unknown, depth: number): unknown => {
+  const render = (node: unknown, depth: number, onLine = false): unknown => {
     if (Array.isArray(node)) {
       if (depth >= MAX_RENDER_DEPTH) return null;
-      return react.createElement(React.Fragment, null, ...(node.map((child) => render(child, depth + 1)) as React.ReactNode[]));
+      return react.createElement(React.Fragment, null, ...(node.map((child) => render(child, depth + 1, onLine)) as React.ReactNode[]));
     }
     if (node === null || typeof node !== "object" || !Markdoc.Tag.isTag(node)) return node;
     const { name, attributes: { class: className, ...attrs } = {}, children = [] } = node as TagLike;
     if (className) attrs.className = className;
-    return react.createElement(
-      tagType(name, components) as React.ElementType,
+    const type = tagType(name, components);
+    const childrenOnLine = name !== "MdDocument" && ((onLine && !NOT_ON_THE_LINE.has(name)) || lineItems(children) > 1);
+    return (onLine && type === defaultComponents.MdImage ? reactWith(onTheLine(mdContext)) : react).createElement(
+      type as React.ElementType,
       Object.keys(attrs).length === 0 ? null : (deepRender(attrs, 0) as Record<string, unknown>),
-      ...(children.map((child) => render(child, 0)) as React.ReactNode[]),
+      ...(children.map((child) => render(child, 0, childrenOnLine)) as React.ReactNode[]),
     );
   };
 
@@ -168,7 +197,7 @@ export interface PreparedMd {
 }
 
 /** Parses and transforms `content` the way `<Md>` does: presets, frontmatter, config merge, the `transform` hook. */
-export function prepareMd(rawProps: MdProps, baseTheme: MdRendererTheme): PreparedMd {
+export function prepareMd(rawProps: MdProps, baseTheme: MdRendererTheme, streaming = false): PreparedMd {
   const resolvedPreset = rawProps.presets && rawProps.presets.length
     ? mergePresets(...rawProps.presets)
     : undefined;
@@ -178,7 +207,7 @@ export function prepareMd(rawProps: MdProps, baseTheme: MdRendererTheme): Prepar
   // `include`/`partial` parse as self-closing only while they are the library's own tags.
   const tags = {...defaultTagsConfig, ...userConfig?.tags};
   const selfClosingTags = selfClosingTagNames(tags);
-  const ast = parseMarkdown(content, {selfClosingTags, tagSyntax});
+  const ast = parseMarkdown(content, {selfClosingTags, tagSyntax, streaming});
 
   // Markdoc's public Node type does not declare the raw frontmatter attribute.
   const rawFrontmatter = (ast as { attributes?: { frontmatter?: string } }).attributes?.frontmatter;
@@ -240,8 +269,14 @@ export function renderTree(
   mdContext: MdRenderContext,
   components: Record<string, unknown>,
 ): React.ReactNode {
-  return renderable(renderWith(tree, reactWith(mdContext), components), true) as React.ReactNode;
+  return renderable(renderWith(tree, mdContext, components), true) as React.ReactNode;
 }
+
+/** The stylesheet spaces the card from the document by it. */
+const FRONTMATTER_ERROR_CLASS = "vaneui-md-frontmatter-error";
+
+/** The start of a closing tag, which would end the style sheet wherever a preset wrote it. */
+const STYLE_END = /<\/(?=style)/gi;
 
 /** Adds the frontmatter error, the client entry's providers (`wrap`) and the presets' style sheets. */
 export function finishMd(
@@ -252,7 +287,7 @@ export function finishMd(
   const {mdContext, parseError, styles} = prepared;
   const body = parseError ? (
     <>
-      <MdError mdContext={mdContext}>{`Frontmatter parse error: ${parseError}`}</MdError>
+      <MdError mdContext={mdContext} className={FRONTMATTER_ERROR_CLASS}>{`Frontmatter parse error: ${parseError}`}</MdError>
       {rendered}
     </>
   ) : rendered;
@@ -262,7 +297,7 @@ export function finishMd(
   if (styles.length > 0) {
     return (
       <>
-        <style>{styles.join("\n")}</style>
+        <style dangerouslySetInnerHTML={{ __html: styles.join("\n").replace(STYLE_END, "<\\/") }} />
         {tree}
       </>
     );

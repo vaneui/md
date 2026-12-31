@@ -274,6 +274,7 @@ const CHART_FENCES: ReadonlyArray<[chart: string, yaml: (extra: string) => strin
   ['ScatterChart', (extra) => `ScatterChart:\n${extra}  x: income\n  y: rent\n  data:\n    - {income: 21, rent: 1100}\n    - {income: 18, rent: 850}`],
   ['Heatmap', (extra) => `Heatmap:\n${extra}  y: day\n  data:\n    - {day: Mon, morning: 3}\n    - {day: Tue, morning: 5}`],
   ['DonutChart', (extra) => `DonutChart:\n${extra}  data:\n    - {label: Pro, value: 54}\n    - {label: Team, value: 28}`],
+  ['SegmentedBar', (extra) => `SegmentedBar:\n${extra}  data:\n    - {label: Photos, value: 12}\n    - {label: Mail, value: 4}`],
   ['FunnelChart', (extra) => `FunnelChart:\n${extra}  data:\n    - {label: Visited, value: 120}\n    - {label: Paid, value: 42}`],
   ['BarList', (extra) => `BarList:\n${extra}  data:\n    - {label: /docs, value: 940}\n    - {label: /blocks, value: 610}`],
   ['StatusTracker', (extra) => `StatusTracker:\n${extra}  data:\n    - {label: Mon, status: success}\n    - {label: Tue, status: danger}`],

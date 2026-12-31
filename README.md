@@ -48,13 +48,29 @@ This is a **Markdown** document rendered with VaneUI components.
 }
 ```
 
-The host app must wrap this content in `@vaneui/ui`'s `ThemeProvider` and import one `@vaneui/ui` stylesheet (`import "@vaneui/ui/css"`), otherwise the output renders unstyled. [Installation](https://vaneui.com/docs/getting-started/installation) on vaneui.com covers the prebuilt stylesheet and the Tailwind v4 setup.
-
-To get the document prose rhythm, import the styles once in your app (alongside your `@vaneui/ui` CSS):
+Import one `@vaneui/ui` stylesheet in your app, or the output has no styles. Import the styles of this package after it: they set the space between the paragraphs, headings, lists and other blocks.
 
 ```ts
+import "@vaneui/ui/css";
 import "@vaneui/md/styles";
 ```
+
+Wrap the app in `@vaneui/ui`'s `ThemeProvider` when you want to change the theme. [Installation](https://vaneui.com/docs/getting-started/installation) on vaneui.com covers the prebuilt stylesheet and the Tailwind v4 setup.
+
+## What Markdown it reads
+
+| Markdown | What you get |
+|---|---|
+| Headings with `#`, paragraphs, bold, italic, `~~strikethrough~~`, inline code, line breaks | Works |
+| Lists and numbered lists, one inside the other, from any start number | Works |
+| Links, `<https://example.com>` in angle brackets, reference links, images, with their titles | Works |
+| Tables with column alignment, quotes, `---` rules, code blocks between ```` ``` ```` or `~~~` | Works |
+| HTML comments (`<!-- note -->`) | Left out of the page. Inside code they show as written |
+| Raw HTML (`<br>`, `<details>`) | Shown as text, never as HTML |
+| Task lists (`- [ ]`), footnotes, links without brackets (`https://example.com`), math, `:emoji:`, `> [!NOTE]` alerts | Not supported. Most of it shows as written |
+| Headings underlined with `===` or `---`, code by indentation | Not supported. Use `#` headings and code blocks |
+
+Two more things are read besides Markdown: Markdoc tags such as `{% if %}` (see [Tag syntax in the content](#tag-syntax-in-the-content)) and `vaneui` code blocks that turn into components (see [The `vaneui` fence](#the-vaneui-fence)).
 
 ## Server Components
 
@@ -82,8 +98,12 @@ export default async function Post({ params }: { params: Promise<{ slug: string 
 | `frontmatter` | `Record<string, unknown>` | Pre-parsed frontmatter. Wins over `parseFrontmatter`. Exposed in Markdown as `$markdoc.frontmatter`. |
 | `parseFrontmatter` | `(raw: string) => Record<string, unknown>` | Parser for the raw YAML between `---` markers. Also parses `vaneui` fences. Throwing routes to an inline error. |
 | `components` | `Record<string, React.ComponentType>` | String to component map used to resolve names in `vaneui` fences. Use `defaultRegistry` from `@vaneui/md/registry`, or supply your own. |
-| `rendererTheme` | `MdRendererTheme` | Per-renderer visual defaults (one slot per `Md*` renderer). |
-| `config` | `MdConfig` | Override Markdoc `nodes`, `components`, `tags`, `functions`, or `variables`, and register named `partials` for the `{% partial %}` tag. |
+| `rendererTheme` | `MdRendererTheme` | How each part of the Markdown looks, such as the quotes or the inline code. See [Per-renderer visual defaults](#per-renderer-visual-defaults-renderertheme). |
+| `highlight` | `(code, language, meta?) => ReactNode` | Colors code blocks. See [Syntax highlighting](#syntax-highlighting). |
+| `transform` | `MdTransform` | Changes the parsed document before it renders, for example to give headings an id. See [Post-transform hook](#post-transform-hook). |
+| `sanitize` | `SanitizePolicy` | Limits what a `vaneui` fence may pass to a component. See [Safe rendering of untrusted content](#safe-rendering-of-untrusted-content). |
+| `presets` | `MdPreset[]` | Bundles of these settings. See [Presets and createMd()](#presets-and-createmd). |
+| `config` | `MdConfig` | Override Markdoc `nodes`, `components`, `tags`, `functions`, or `variables`, and register named `partials` for the `{% partial %}` tag. See [Customizing renderers](#customizing-renderers-config). |
 | `tagSyntax` | `boolean` | `false` leaves `{% ... %}` in the text as written instead of reading it as Markdoc tags. Default `true`. See [Tag syntax in the content](#tag-syntax-in-the-content). |
 
 ## Frontmatter
@@ -110,7 +130,7 @@ A value the document reads as content (`{% $markdoc.frontmatter.title %}`) rende
 
 ## Including other files
 
-`@vaneui/md/include` expands include tags in Markdown source text before it reaches `<Md>`, so one `.md` file can pull in another by relative path (similar to GitBook includes or VitePress `<!--@include: -->`). It reads from the file system, so it is Node only: run it on the server or in a build step, never in the browser. Because the expansion happens on the raw text, everything else that reads that text (a table of contents, a search index, `llms.txt`, demo extraction) sees the full page too.
+`@vaneui/md/include` lets one `.md` file pull in another by its path:
 
 ```md
 # Guide
@@ -119,6 +139,8 @@ A value the document reads as content (`{% $markdoc.frontmatter.title %}`) rende
 
 {% include file="/shared/footer.md" /%}
 ```
+
+Expand the tags before you pass the text to `<Md>`:
 
 ```tsx
 import { readFileSync } from "node:fs";
@@ -134,36 +156,26 @@ const content = resolveIncludes(readFileSync(filePath, "utf8"), {
 <Md content={content} />
 ```
 
-How it works:
+It reads files, so it runs in Node only: on the server or in a build step, never in the browser. The result is plain Markdown, so a table of contents, a search index or `llms.txt` made from it holds the included text too.
 
-- A tag must be alone on its line. Indentation and blockquote markers (`> `, nested `> > `) before it are fine; a tag with anything else on its line, such as a list marker (`- {% include "x.md" %}`), is left untouched. These forms are recognized, with double or single quotes: `{% include "x.md" %}`, `{% include "x.md" /%}`, `{% include file="x.md" %}` and `{% include file="x.md" /%}`.
-- Inline tags, other tags (Markdoc's render-time `{% partial %}` tag is left alone) and anything inside a fenced code block are not touched, so docs can still show the syntax itself. Fences are found the way Markdoc reads them, inside blockquotes and list items too: a fence indented 4 or more columns is text, `2.` cannot start a list in the middle of a paragraph, and a fence ends with the list item or blockquote it is in. Tables, link reference definitions and tags spanning several lines are read as plain paragraph text, a tab after a second `>` on a line is measured from the line start (markdown-it measures it from the enclosing blockquote), and a file that starts with a blockquote whose first line is `---` has frontmatter to Markdoc, up to the next `---` in that blockquote, so in such rare input a fence can be found where Markdoc sees none, or the other way round.
-- Relative paths resolve against the file containing the tag, including inside nested includes. A leading `/` (or `\`) resolves from `root`.
-- Every include must resolve inside `root`, and only `.md`, `.mdoc` and `.markdown` files can be included unless you change `extensions`, so a tag like `{% include "/.env" %}` cannot inline a secret. With the default reader, symlinks are resolved: the real path of each include must be inside the real path of `root`, a loop through a symlink is reported as a cycle, and the file is read from the real path that was checked.
-- An included file loses its frontmatter, BOM and trailing newlines. Each of its lines gets the tag's prefix, so an include inside a list item stays in that item and an include in a blockquote stays in the quote. Empty lines get the prefix without trailing spaces (`>` in a blockquote) so the quote stays continuous.
-- Under a prefix, tabs in an included line's container markers and indentation become spaces (tab stop 4), so its lists and blocks keep their shape; tabs in fenced code are kept as written. The one exception is a code line that looks like a closing fence but is indented 4 or more columns: its indentation is written as spaces, since that is what keeps it code. After a prefix ending in `>`, a line that starts with whitespace gets one extra space, because Markdown reads the first space after `>` as part of the marker.
-- If an included file ends inside an unclosed code fence, a closing fence is added, so the rest of the page does not turn into code.
-- The entry file loses its BOM and keeps its own frontmatter as written; tags inside that frontmatter are not expanded.
-- An empty included file removes the tag line entirely.
-- A file included several times is read once per call.
-- The result always uses LF line endings.
+- The tag must be alone on its line. Tags inside code blocks and comments are left as they are.
+- A path starts at the folder of the file with the tag. A leading `/` starts at `root`.
+- An include must stay inside `root` and be a `.md`, `.mdoc` or `.markdown` file, so a tag cannot show a secret.
+- An included file can include others. It loses its frontmatter.
+- An include in a list item or a quote stays in it.
 
 | Option | Description |
 |---|---|
 | `filePath` | Path of the file `source` was read from. Required. |
-| `root` | Includes must resolve to files inside this directory, and a leading `/` or `\` resolves from here. Default: `process.cwd()`. |
-| `maxDepth` | Maximum nesting depth, where the entry file is depth 0. Default: `16`. |
-| `maxIncludes` | Maximum number of successful includes in one call, counting a file each time it is included. Stops include trees that fan out exponentially. Default: `1000`. |
-| `maxOutputLength` | Maximum length of the result, in characters. The source's own text counts from the start and each included line counts, with its prefix, as it is added, so the include that would make the result longer raises a `"limit"` error before the long text is built. That error is always thrown, without calling `onError`. A source with no includes is returned whatever its length. Default: `10_000_000`. |
-| `extensions` | Extensions an include may target, compared case-insensitively. `false` allows any file. Default: `[".md", ".mdoc", ".markdown"]`. |
-| `checkRealPaths` | Resolve symlinks and check real paths as described above. Default: `true` with the default reader, `false` with a custom `readFile`. Set it to `true` when your `readFile` wraps the file system (a cache, for example) to keep the symlink check. |
-| `readFile` | `(absolutePath) => string`. Default: read UTF-8 from disk. Supply one to serve virtual files; throw an error with `code: "ENOENT"` for a missing file. |
-| `onError` | `(error: IncludeError) => string`. The returned text replaces the failed tag (prefixed like included content; `""` removes the line). It must return a string synchronously; anything else, a promise included, throws a `TypeError`. Default: throw the error. |
-| `onInclude` | `(absolutePath, fromPath) => void`. Called each time a file is included, in document order, for example to collect dependencies for a file watcher or a cache key. It is not called for an include that fails, such as a missing target; `error.file` in `onError` gives that path, so a watcher can still pick up the file once it is created. |
+| `root` | Includes must stay inside this directory, and a leading `/` starts here. Default: `process.cwd()`. |
+| `extensions` | File extensions an include may have. `false` allows any file. Default: `[".md", ".mdoc", ".markdown"]`. |
+| `onError` | `(error: IncludeError) => string`. Returns the text that takes the place of the failed tag (`""` removes the line). It must return a string, not a promise. Default: throw the error. |
+| `onInclude` | `(absolutePath, fromPath) => void`. Called for each file that was included, in order, for example to collect the files a watcher should follow. |
+| `readFile` | `(absolutePath) => string`. Your own reader, for files that are not on disk. Throw an error with `code: "ENOENT"` for a missing file. Default: read UTF-8 from disk. |
+| `checkRealPaths` | Follow symlinks before the checks above. Default: `true`, but `false` with your own `readFile`. |
+| `maxDepth`, `maxIncludes`, `maxOutputLength` | Limits on nesting (`16`), on includes per call (`1000`) and on the length of the result (`10_000_000` characters). |
 
-Failures raise an `IncludeError` with a `code` (`"not-found"`, `"cycle"`, `"max-depth"`, `"limit"`, `"outside-root"`, `"extension"` or `"read-failed"`), the `target` as written, the resolved `file`, the including file `from`, the 1-based `line` and the include `chain`. Messages name the tag and its location, for example `Include "parts/x.md" not found (in guide/page.md:12)`, `Include cycle: a.md -> b.md -> a.md (in b.md:3)` or `Include "parts/x.md" exceeds the output limit of 10000000 characters (in guide/page.md:12)`. An error thrown by `onError` or `onInclude` propagates unchanged. `instanceof IncludeError` also recognizes errors from the other build (CommonJS or ES module) of the package, should both be loaded: it accepts an `Error` whose own `Symbol.for("@vaneui/md/IncludeError")` property is `true`, read without calling a getter, and returns `false` rather than throwing for a revoked `Proxy`.
-
-Invalid options throw before any file is read: a `TypeError` for a wrong type (for example a non-string `source` or an empty `filePath`) and a `RangeError` for a negative or `NaN` `maxDepth`, `maxIncludes` or `maxOutputLength`.
+A failed include throws an `IncludeError` that names the tag and its place, such as `Include "parts/x.md" not found (in guide/page.md:12)`. Its `code` says what went wrong: `"not-found"`, `"cycle"`, `"max-depth"`, `"limit"`, `"outside-root"`, `"extension"` or `"read-failed"`.
 
 `resolveIncludesAsync` takes the same options and reads files asynchronously (its `readFile` may return a promise):
 
@@ -183,6 +195,8 @@ const content = await resolveIncludesAsync(await readFile(file, "utf8"), {
   },
 });
 ```
+
+[Including other files: the rare cases](https://github.com/vaneui/md/blob/main/docs/includes.md) covers symlinks, tabs, files that end inside a code block and each error in full.
 
 ## The `vaneui` fence
 
@@ -212,14 +226,18 @@ Card primary filled:
 ```
 ````
 
-| Value shape | Becomes |
+| Value | Becomes |
 |---|---|
-| empty | leaf with no children |
-| string | `children` |
-| list | `children` (expanded recursively) |
-| map | props (`href`, `src`, explicit `children`, and so on) |
+| nothing | A component with no content |
+| text, a number, `true` or `false` | The content, as text |
+| a list | The content, one component or text per item |
+| a map | Props for lowercase keys (`href`, `src`, `children`), components inside for the keys that start with a capital |
 
-For non-boolean props, use the map form:
+YAML reads `9.90` as the number 9.9, so `Text: 9.90` shows 9.9. Put it in quotes to keep the zero: `Text: "9.90"`.
+
+A `Divider`, `Img`, `Progress` or `Spinner` needs no content. A number, `true` or `false` there prints nothing, so `Divider: true` is a plain divider.
+
+When a component needs other props, such as a link, use the map form. `text` is its content:
 
 ````md
 ```vaneui
@@ -229,7 +247,29 @@ Button primary filled:
 ```
 ````
 
-Component names must start with an uppercase letter. That is how a component spec is told apart from a plain prop map, so lowercase keys are left as data.
+The two can be mixed. Here `id` is a prop, and `Title` and `Text` are what the card holds:
+
+````md
+```vaneui
+Card:
+  id: plan
+  Title: Pro
+  Text: For a team of ten.
+```
+````
+
+One key can stand only once in a map, so use a list when the card holds two `Text`s. A fence can also hold several components, one after the other, as a map or as a list:
+
+````md
+```vaneui
+Alert success: Your changes are saved.
+Button primary:
+  href: /projects
+  text: Back to the projects
+```
+````
+
+Component names start with a capital letter. That is how a component is told apart from a prop, so lowercase keys are props. The rows of a chart are data, whatever their keys.
 
 ### Verbose form
 
@@ -252,10 +292,12 @@ children:
 
 ### Charts in a fence
 
-`@vaneui/md/charts` exports `chartsRegistry`, the twelve charts of [`@vaneui/charts`](https://github.com/vaneui/charts) (`LineChart`, `AreaChart`, `BarChart`, `ComboChart`, `ScatterChart`, `DonutChart`, `FunnelChart`, `Heatmap`, `Gauge`, `StatusTracker`, `Sparkline`, `BarList`) as fence components. Install `@vaneui/charts`, import its stylesheet next to the VaneUI one and add the charts to the registry:
+`@vaneui/md/charts` exports `chartsRegistry`, the thirteen charts of [`@vaneui/charts`](https://github.com/vaneui/charts) (`LineChart`, `AreaChart`, `BarChart`, `ComboChart`, `ScatterChart`, `DonutChart`, `SegmentedBar`, `FunnelChart`, `Heatmap`, `Gauge`, `StatusTracker`, `Sparkline`, `BarList`) as fence components. Install `@vaneui/charts` (any version from 0.3 to 0.5), import its stylesheet next to the VaneUI one and add the charts to the registry:
 
 ```tsx
 import "@vaneui/charts/css";
+import { Md } from "@vaneui/md";
+import { parseYamlFrontmatter } from "@vaneui/md/yaml";
 import { defaultRegistry } from "@vaneui/md/registry";
 import { chartsRegistry } from "@vaneui/md/charts";
 
@@ -282,7 +324,7 @@ Card:
 ```
 ````
 
-`DonutChart`, `FunnelChart` and `BarList` take their slices as `data`, a list of `label` and `value` pairs:
+`DonutChart`, `SegmentedBar`, `FunnelChart` and `BarList` take their parts as `data`, a list of `label` and `value` pairs:
 
 ````md
 ```vaneui
@@ -294,13 +336,23 @@ DonutChart:
 ```
 ````
 
-The fence takes the data props of each chart (`data`, `x`, `y`, `series`, `bars`, `lines`, `columns`, `value`, `label`, `group`, `size`), `format` as `Intl.NumberFormat` options (and `xFormat` for the x axis of a `ScatterChart`), `locale`, `timeZone`, `min`, `max`, `height`, `highlight`, `referenceLines`, `referenceRanges` and `strings`. Functions (`format` as a function, `onValueClick`, `renderTooltip`) cannot be written in YAML. The props are checked before the chart renders, so a mistake in a fence never stops the document: rows that are not maps are left out, a label cell that is a map or a list (in the `x` column of the x/y charts, the `label` and `group` columns of a `ScatterChart`, the `y` column of a `Heatmap`) counts as missing, as in a row without that cell, a prop of the wrong shape (a `format` or `xFormat` that `Intl.NumberFormat` rejects, an unknown locale, a colour that is not a plain CSS colour, an `aria-label` that is not text) is dropped and the chart's default applies, and a chart without the data it needs (`x` and `data` for the x/y charts, `data` as a list of `label` and `value` pairs for `DonutChart`, `FunnelChart` and `BarList`) renders an error card in its place. The entries hold no hooks, so `chartsRegistry` works with the main `Md` in a Server Component; the charts are client components.
+A chart in a fence takes the props it takes in JSX, but for functions (`format` as a function, `onValueClick`, `renderTooltip`), which YAML cannot hold. `format`, `xFormat` and `sizeFormat` are options of `Intl.NumberFormat`. The `x`, `y` and `size` of a `ScatterChart` are the names of columns, or maps that also name the axis: `x: { key: spend, label: Spend }`.
 
-With the untrusted level (`untrustedPreset` or `strictSanitizePolicy`), the fence passes only the boolean props, so a chart loses its data and shows the error card. Add the chart props to the policy with `chartFenceProps`; they are checked as above:
+A mistake in a fence never stops the document:
+
+- A chart without the data it needs shows an error card in its place.
+- A row that is not a map is left out, and a label that is a map or a list counts as missing.
+- A prop with a wrong value (a `format` that `Intl.NumberFormat` rejects, an unknown locale, a color that is not a plain CSS color, an `aria-label` that is not text) is dropped, and the chart's default applies.
+
+`chartsRegistry` holds no hooks, so it works with the main `Md` in a Server Component. The charts themselves are client components.
+
+With `untrustedPreset` or `strictSanitizePolicy`, a fence passes only the props `@vaneui/ui` knows, so a chart loses its data and shows the error card. Allow the props of the charts with `chartFenceProps`. It holds the data props and the on/off props (`stacked`, `noGrid`, `noLegend` and so on), and the values are still checked as above:
 
 ```tsx
-import { strictSanitizePolicy } from "@vaneui/md";
-import { chartFenceProps } from "@vaneui/md/charts";
+import { Md, strictSanitizePolicy } from "@vaneui/md";
+import { parseYamlFrontmatter } from "@vaneui/md/yaml";
+import { defaultRegistry } from "@vaneui/md/registry";
+import { chartFenceProps, chartsRegistry } from "@vaneui/md/charts";
 
 <Md
   content={userMarkdown}
@@ -327,7 +379,7 @@ Each `Md*` renderer has a slot in `MdRendererTheme`. A slot holds boolean props 
 
 Slot keys mirror the renderer file names (`MdBlockquote` -> `mdBlockquote`, `MdFence` -> `mdFence`). To share a theme across instances, pass the same object, or bake it into a component with `createMd().use({ rendererTheme })`.
 
-In client components, `Md` from `@vaneui/md/client` also inherits an outer `RendererThemeContext.Provider` (from the same entry). The `rendererTheme` prop wins over the provider. `Md` from `@vaneui/md` ignores the provider.
+In client components, `Md` from `@vaneui/md/client` also inherits an outer `RendererThemeContext.Provider` (from the same entry). The `rendererTheme` prop wins over the provider. The provider's value takes the place of the package's look, so spread `defaultRendererTheme` into it to keep the rest. `Md` from `@vaneui/md` ignores the provider.
 
 The merge is group-aware for VaneUI's mutually-exclusive categories (size, appearance, variant, shape, border, and so on): setting any key in a group drops the package defaults for that group, so your intent wins over the built-in defaults.
 
@@ -401,24 +453,21 @@ Both tags are ordinary Markdoc tag schemas, exported together as `defaultTagsCon
 
 ## Tag syntax in the content
 
-Markdoc reads `{% ... %}` in the content as a tag, a variable, a function call or an annotation. Text from other sources often contains the same characters for other reasons: template code such as `{% for item in items %}` in technical writing, or in model output.
-
-Syntax the parser cannot read renders an error in place, with the parser's message, and the rest of the page still renders:
-
-- Inside a paragraph, a heading, a table cell, a list item or link text it renders through `MdErrorInline`, a `<span>`, so the paragraph stays valid HTML.
-- On its own line it renders through `MdError`, a card.
-
-A tag whose values nest more than 100 levels deep, counting lists, maps and function calls outside strings (`{% id=[[[...]]] %}`, `{% not(not(...)) %}`), is not parsed: it renders the same error in place, `Tag syntax error: Values nested more than 100 levels deep`, inline or on its own line. Markdoc parses and resolves those values by recursion, and a few thousand levels overflowed the call stack, so the whole document failed to render. In a code block such a tag shows as written, like other tag syntax the parser cannot read there, and a fence annotation nested that deep is left out. The limit is for Markdown: data your app passes (the `frontmatter` prop, `config.variables`, a `transform` hook) is not parsed, and lists in it nested more than 100 levels deep render as nothing where the document reads them as content.
-
-A tag that is never closed ends where its paragraph, list item or blockquote ends, so `{% endfor %}` in a sentence (which Markdoc reads as the opening of a tag named `endfor`) no longer pulls the blocks after it into the paragraph. `Markdoc.validate` reports it as `missing-closing` on the tag. A block tag left open at the top level still takes the rest of the document.
-
-To render such text as written, turn tag syntax off:
+Your text contains `{% ... %}` and shows an error? Pass `tagSyntax={false}`, and it shows as written:
 
 ```tsx
 <Md content={text} tagSyntax={false} />
 ```
 
-With `tagSyntax={false}` every `{% ... %}` stays in the text. No tag, variable, function, annotation or partial is read, so the content cannot reach anything in `config.tags`, `config.functions`, `config.variables` or `config.partials`, and cannot set an `id` or a class with an annotation. Markdown itself, frontmatter, code fences and `vaneui` fences work as before. The default is `true`, and a preset can set it: `createMd().use({ tagSyntax: false })`. `parseMarkdown(source, { tagSyntax: false })` does the same for code that parses on its own.
+By default `<Md>` reads `{% ... %}` as Markdoc: a tag (`{% if $user %}`), a variable (`{% $user.name %}`), a function call, or an annotation that sets an id or a class (`# Title {% #top %}`). Text about template code, or from a model, often holds the same characters for other reasons, such as `{% for item in items %}`.
+
+With `tagSyntax={false}` nothing of that is read, so the content cannot reach what you put in `config.tags`, `config.functions`, `config.variables` or `config.partials`. Markdown itself, frontmatter, code blocks and `vaneui` fences work as before. A preset can set it too: `createMd().use({ tagSyntax: false })`.
+
+With tag syntax on, a mistake does not stop the page:
+
+- A tag that cannot be read shows an error in its place, and the rest of the page renders. In a sentence the error is a `<span>` (`MdErrorInline`), on a line of its own a card (`MdError`).
+- A tag that nests lists, maps or function calls more than 100 levels deep counts as one that cannot be read.
+- A tag inside a paragraph, a list item or a quote that is never closed ends there. A tag on a line of its own that is never closed takes the rest of the document. `Markdoc.validate` reports both as `missing-closing`.
 
 ## Syntax highlighting
 
@@ -443,7 +492,13 @@ import githubDark from "shiki/themes/github-dark.mjs";
 <Md content={md} highlight={shikiHighlighter({ langs: [tsx], themes: [githubDark] })} />
 ```
 
-The hook signature is `(code, language, meta?) => ReactNode`, so any function of that shape works as a custom engine.
+The hook signature is `(code, language, meta?) => ReactNode`, so any function of that shape works as a custom engine. `meta` is what stands after the language on the first line of the code block. For this one, `language` is `tsx` and `meta` is `title="app.tsx" {2}`:
+
+````md
+```tsx title="app.tsx" {2}
+const app = <App />;
+```
+````
 
 The code block card takes the highlighter's background, so the highlighted code fills one surface and its colors keep the contrast the theme was made for. `prismHighlighter` and `shikiHighlighter` set it from their theme. A custom engine returns its result synchronously, because `renderToString` fails on a promise. One that paints a background of its own sets it as `background` on the function:
 
@@ -591,15 +646,19 @@ const highlight = prismHighlighter();
 <MdStream content={streamingText} highlight={highlight} />
 ```
 
-The output is the same as `<Md>` for the same source at every step: the source is rendered as one document in one wrapper, so a loose list keeps its numbering, `{% if %}` hides its content, and reference links, frontmatter variables, partials and a `transform` hook work across blocks.
+The output is the same as `<Md>` for the same source at every step, but for the two things below: the source is rendered as one document in one wrapper, so a loose list keeps its numbering, `{% if %}` hides its content, and reference links, frontmatter variables, partials and a `transform` hook work across blocks.
 
-One thing differs while a `vaneui` fence streams. Until its closing line arrives, its YAML is cut off anywhere (an open quote, a key without its value, a chart without its data), which `<Md>` would show as an error card. `MdStream` keeps the last content of the fence that rendered without an error instead, or nothing until the first one does, so the components grow as the YAML arrives, keep their state (an opened accordion item stays open) and the answer does not jump. It also keeps it while the last line has words but no colon yet (`- Text succ`), since those may still become a key, which would otherwise show as text inside the parent component; a string in a list shows once its line ends. Once the fence closes it renders as in `<Md>`, errors included. A stream that stops inside a fence keeps that last content; render the finished text with `<Md>` to show its errors.
+Two things differ while the text grows. When it is complete, render it with `<Md>`.
+
+An unfinished comment (`<!-- note` without its `-->`) is hidden until a blank line, or until the list item or quote it is in ends. `<Md>` shows it as text.
+
+A `vaneui` fence shows no errors while it streams. Until its closing line arrives, its YAML is cut off anywhere (an open quote, a key without its value, a chart without its data), which `<Md>` would show as an error card. `MdStream` keeps the last content of the fence that rendered without an error instead, or nothing until the first one does, so the components grow as the YAML arrives, keep their state (an opened accordion item stays open) and the answer does not jump. It also keeps it while the last line has words but no colon yet (`- Text succ`), since those may still become a key, which would otherwise show as text inside the parent component; a string in a list shows once its line ends. Once the fence closes it renders as in `<Md>`, errors included. A stream that stops inside a fence keeps that last content, and only `<Md>` shows its errors.
 
 On every update `MdStream` parses and transforms the whole source, then React renders again only the top-level blocks (a paragraph, a list, a table, a code fence) whose transformed content changed. An unchanged block keeps its DOM nodes and component state, and its code is not highlighted again. That parse takes time in proportion to the length of the source (around 10ms per 10,000 characters measured in Node), so for long outputs update once per animation frame instead of once per token.
 
 Blocks are compared by content, so passing a new `config` or `rendererTheme` object with the same content on every render is fine. Functions and components are compared by identity: create `highlight`, `transform`, `parseFrontmatter` and the components in `config.components` once (outside the component or in a memo), or every block renders again on every update.
 
-`splitBlocks(source)` (main entry) and `useMdStream(content)` (client entry) return the source text of each top-level block as `<Md>` parses it: a whole list, blockquote, table or code fence, or a block tag with everything up to its closing tag, each an exact slice of the source. Use them to count or measure blocks. Rendering each block as its own `<Md>` is not the same document, because reference links, variables and conditions span blocks.
+`splitBlocks(source)` (main entry) and `useMdStream(content)` (client entry) return the source text of each top-level block as `<Md>` parses it: a whole list, blockquote, table or code fence, or a block tag with everything up to its closing tag, each an exact slice of the source. Use them to count or measure blocks. Both take `{ tagSyntax: false }` as a second argument, for text you render with that prop. Rendering each block as its own `<Md>` is not the same document, because reference links, variables and conditions span blocks.
 
 ## Upgrading from 1.2
 
@@ -625,13 +684,14 @@ Three things behave differently after the move:
 
 ## Exports
 
-- `@vaneui/md` — `Md`, `createMd`, all `Md*` renderers, `mergePresets`, `untrustedPreset`, `splitBlocks`, `renderSpec`, `expandShorthand`, `collapseShorthand`, `visit`, `headingAnchors`, `rewriteLinks`, `defaultNodesConfig`, `defaultComponents`, `defaultTagsConfig`, `defaultRendererTheme`, `mergeRendererTheme`, `strictSanitizePolicy`, and the types (`MdPreset`, `MdPartial`, `MdTransform`, `MdRenderContext`, `HighlightFn`, `SanitizePolicy`, and more). Safe to import from Server Components.
+- `@vaneui/md` — `Md`, `createMd`, all `Md*` renderers, `mergePresets`, `untrustedPreset`, `splitBlocks`, `renderSpec`, `expandShorthand`, `collapseShorthand`, `visit`, `composeTransforms`, `headingAnchors`, `rewriteLinks`, `defaultNodesConfig`, `defaultComponents`, `defaultTagsConfig`, `defaultRendererTheme`, `mergeRendererTheme`, `strictSanitizePolicy`, and the types (`MdPreset`, `MdPartial`, `MdTransform`, `MdRenderContext`, `HighlightFn`, `SanitizePolicy`, and more). Safe to import from Server Components.
 - `@vaneui/md/client` — the context-aware `Md`, `createMd`, `MdStream`, `useMdStream`, and the contexts (`RegistryContext`, `ParserContext`, `HighlightContext`, `RendererThemeContext`, `SanitizeContext`). Built with a `"use client"` banner.
 - `@vaneui/md/shiki` — `shikiHighlighter`, `shikiPreset`. `shiki` is an optional peer dependency.
 - `@vaneui/md/prism` — `prismHighlighter`, `prismPreset`. `prism-react-renderer` is an optional peer dependency.
 - `@vaneui/md/yaml` — `parseYamlFrontmatter`, a thin wrapper over `yaml.parse`. `yaml` is an optional peer dependency.
 - `@vaneui/md/registry` — `defaultRegistry`, the safe component allowlist. Imported only when used, so consumers who do not render `vaneui` fences pay no bundle cost.
-- `@vaneui/md/charts` — `chartsRegistry`, the charts of `@vaneui/charts` for `vaneui` fences, and `chartFenceProps`, the props a chart fence takes. `@vaneui/charts` is an optional peer dependency.
+- `@vaneui/md/spec` — `renderSpec`, `expandShorthand`, `collapseShorthand` and `sanitizeSpecProps`, the parts behind a `vaneui` fence, for an editor or a renderer of your own. Safe to import from Server Components.
+- `@vaneui/md/charts` — `chartsRegistry`, the charts of `@vaneui/charts` for `vaneui` fences, and `chartFenceProps`, the props a chart fence takes, for `allowedProps` in a policy. `@vaneui/charts` is an optional peer dependency.
 - `@vaneui/md/include` (Node only) exports `resolveIncludes`, `resolveIncludesAsync` and `IncludeError` for expanding `{% include %}` tags at load time, plus the option and error-code types.
 - `@vaneui/md/styles` — the `.vaneui-md` prose-rhythm layer. It adds spacing rules built on VaneUI tokens; it does not re-bundle `@vaneui/ui` CSS. Import it alongside your VaneUI CSS.
 

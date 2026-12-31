@@ -73,6 +73,9 @@ export type SlotPropsOf<T> = Partial<BooleanKeys<T>> & {
   tag?: React.ElementType;
 };
 
+/** A slot of a renderer that sets the element itself, so a `tag` would change nothing. */
+type FixedSlotPropsOf<T> = Omit<SlotPropsOf<T>, "tag">;
+
 /** Every VaneUI boolean prop, for the slots of renderers that wrap no VaneUI component. */
 export type MdRendererProps =
   & BaseProps
@@ -125,14 +128,13 @@ export interface MdRendererTheme {
   mdDocument?: SlotPropsOf<ColProps>;
   mdCode?: SlotPropsOf<CodeProps>;
   // Typography
-  mdEm?: SlotPropsOf<TypographyProps>;
-  mdStrong?: SlotPropsOf<TypographyProps>;
-  mdS?: SlotPropsOf<TypographyProps>;
-  mdParagraph?: SlotPropsOf<TypographyProps>;
-  mdText?: SlotPropsOf<TypographyProps>;
+  mdEm?: FixedSlotPropsOf<TypographyProps>;
+  mdStrong?: FixedSlotPropsOf<TypographyProps>;
+  mdS?: FixedSlotPropsOf<TypographyProps>;
+  mdParagraph?: FixedSlotPropsOf<TypographyProps>;
   /** An error inside a paragraph, a heading or a link, apart from the `mdError` card. */
-  mdErrorInline?: SlotPropsOf<TypographyProps>;
-  mdHeading?: SlotPropsOf<TitleProps>;
+  mdErrorInline?: FixedSlotPropsOf<TypographyProps>;
+  mdHeading?: FixedSlotPropsOf<TitleProps>;
   mdItem?: SlotPropsOf<ListItemProps>;
   // Other VaneUI primitives
   mdLink?: SlotPropsOf<LinkProps>;
@@ -146,7 +148,8 @@ export interface MdRendererTheme {
   mdTr?: SlotPropsOf<TrProps>;
   mdTh?: SlotPropsOf<ThProps>;
   mdTd?: SlotPropsOf<TdProps>;
-  // Plain-HTML renderers (no VaneUI primitive — slots accepted but unused)
+  // Accepted but unused by default: text renders as text, and the others as plain HTML
+  mdText?: FixedSlotPropsOf<TypographyProps>;
   mdInline?: MdRendererProps;
   mdHardbreak?: MdRendererProps;
   mdSoftbreak?: MdRendererProps;
@@ -154,6 +157,8 @@ export interface MdRendererTheme {
 
 /** The package's look. Override it with `<Md rendererTheme>`. */
 export const defaultRendererTheme: MdRendererTheme = {
+  // The stylesheet spaces the blocks.
+  mdDocument: { noGap: true },
   mdBlockquote: { secondary: true, borderStart: true },
   // Code's own `break-word` would let a long token widen the paragraph, so the paragraph's `anywhere` applies.
   mdCode: { secondary: true, whitespaceNormal: true, breakWords: false },

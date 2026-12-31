@@ -29,7 +29,7 @@ import {
   Title,
 } from "@vaneui/ui";
 import type { ComponentRegistry } from "./spec";
-import { markLibraryComponents } from "./specComponent";
+import { markLibraryComponents, type LibraryComponent } from "./specComponent";
 
 export const defaultRegistry: ComponentRegistry = {
   Alert,
@@ -71,7 +71,11 @@ export const defaultRegistry: ComponentRegistry = {
 };
 
 // A fence loses any `theme` on these, and an `icon` or `cite` that is no React node: React threw on both.
-markLibraryComponents(Object.values(defaultRegistry), new Map<unknown, readonly string[]>([
-  [ListItem, ["icon"]],
-  [Blockquote, ["cite"]],
+markLibraryComponents(Object.values(defaultRegistry), new Map<unknown, LibraryComponent>([
+  [ListItem, { contentProps: ["icon"] }],
+  [Blockquote, { contentProps: ["cite"] }],
+  [Divider, { withoutContent: true }],
+  [Img, { withoutContent: true }],
+  [Progress, { withoutContent: true }],
+  [Spinner, { withoutContent: true }],
 ]));

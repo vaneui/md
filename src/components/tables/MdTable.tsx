@@ -8,7 +8,7 @@ export const MdTable: React.FC<MdRendererBaseProps> = (props) => {
   const theme = rendererThemeOf(mdContext);
   // A tab stop lets a keyboard user scroll a wide table. A group, since two regions would be two landmarks.
   return (
-    <Col overflowXAuto className="my-4" role="group" aria-label="Table" tabIndex={0}>
+    <Col overflowXAuto role="group" aria-label="Table" tabIndex={0}>
       <Table {...theme.mdTable} {...rest} style={styleMap(style)}>
         {children}
       </Table>

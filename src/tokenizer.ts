@@ -1,4 +1,5 @@
 import Markdoc from "@markdoc/markdoc";
+import { hideComments } from "./comments";
 
 type Tokenizer = InstanceType<typeof Markdoc.Tokenizer>;
 
@@ -113,8 +114,8 @@ export const MAX_VALUE_DEPTH = DEFAULT_MAX_NESTING;
 /** The message of the syntax error a tag nested deeper than `MAX_VALUE_DEPTH` renders. */
 export const VALUE_DEPTH_MESSAGE = `Values nested more than ${MAX_VALUE_DEPTH} levels deep`;
 
-const OPEN = "{%";
-const CLOSE = "%}";
+export const OPEN = "{%";
+export const CLOSE = "%}";
 
 // Character codes the scans below compare.
 const QUOTE = 34; // "
@@ -130,7 +131,7 @@ const closesValue = (code: number) => code === 93 || code === 125 || code === 41
 const NEAR = 16;
 
 /** Finds a tag's end where Markdoc does, but jumps between `"`, `\` and `%}`, which is much faster. */
-function findTagEnd(source: string, start: number): number | null {
+export function findTagEnd(source: string, start: number): number | null {
   // The first `%}` at or after `pos`.
   let close = source.indexOf(CLOSE, start);
   let pos = start;
@@ -462,28 +463,40 @@ function disableTagSyntax(tokenizer: Tokenizer): boolean {
 export interface TokenizeOptions {
   /** `false` reads `{% ... %}` as plain text: no tags, variables, functions or annotations. Default `true`. */
   tagSyntax?: boolean;
+  /** Whether more of the source may follow: an HTML comment it ends in is hidden while it is written. */
+  streaming?: boolean;
 }
 
-let tokenizer: Tokenizer | undefined;
-let plainTokenizer: Tokenizer | undefined;
+/** One tokenizer for each pair of options, made on first use. */
+const tokenizers = new Map<string, Tokenizer>();
 
 /** Every parse goes through here: Markdoc's own tokenizer has no nesting guards. */
 export function tokenize(source: string, options: TokenizeOptions = {}): Token[] {
-  return limitEmphasisNesting(tokenizeRaw(source, options));
+  return limitEmphasisNesting(tokenizerFor(options).tokenize(withoutByteOrderMark(source)));
 }
 
-function tokenizeRaw(source: string, options: TokenizeOptions): Token[] {
-  tokenizer ??= guardBlockNesting(guardInlineNesting(guardValueNesting(new Markdoc.Tokenizer())));
-  if (options.tagSyntax !== false) return tokenizer.tokenize(source);
-  if (!plainTokenizer) {
-    const plain = new Markdoc.Tokenizer();
-    if (disableTagSyntax(plain)) {
-      plainTokenizer = plain;
-    } else {
-      // eslint-disable-next-line no-console
-      console.warn("[@vaneui/md] tagSyntax: false is not supported by the installed @markdoc/markdoc; tags stay on.");
-      plainTokenizer = tokenizer;
-    }
+/** A byte order mark would make the first line a paragraph, whatever it is. */
+export function withoutByteOrderMark(source: string): string {
+  return source.startsWith("\uFEFF") ? source.slice(1) : source;
+}
+
+function tokenizerFor({ tagSyntax = true, streaming = false }: TokenizeOptions): Tokenizer {
+  const key = `${tagSyntax} ${streaming}`;
+  let tokenizer = tokenizers.get(key);
+  if (!tokenizer) {
+    tokenizer = tagSyntax
+      ? hideComments(guardBlockNesting(guardInlineNesting(guardValueNesting(new Markdoc.Tokenizer()))), streaming)
+      : plainTokenizer(streaming);
+    tokenizers.set(key, tokenizer);
   }
-  return plainTokenizer.tokenize(source);
+  return tokenizer;
+}
+
+/** A tokenizer that reads tag syntax as text, or the usual one when Markdoc does not allow it. */
+function plainTokenizer(streaming: boolean): Tokenizer {
+  const plain = new Markdoc.Tokenizer();
+  if (disableTagSyntax(plain)) return hideComments(plain, streaming);
+  // eslint-disable-next-line no-console
+  console.warn("[@vaneui/md] tagSyntax: false is not supported by the installed @markdoc/markdoc; tags stay on.");
+  return tokenizerFor({ streaming });
 }
