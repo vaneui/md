@@ -8,6 +8,10 @@ the release commit.
 
 ## Unreleased
 
+## 1.8.0
+
+`2026-12-31`
+
 ### Added
 
 - `SegmentedBar`, the thirteenth chart of `@vaneui/charts`, works in a `vaneui` fence.
