@@ -314,6 +314,7 @@ describe('collapseShorthand keeps what is among the children', () => {
     ['numbers and booleans', { Card: [5, { 'Badge success': 12 }, { Text: true }, { Text: false }] }],
     ['children written as a map', { 'Card primary': { href: '/x', Title: 'a', Text: 'b' } }],
     ['props and flags', { 'Button primary': { href: '/go', text: 7 } }],
+    ['components without content', { Card: ['hello', { Divider: true }, { Spinner: true }, { Divider: 5 }] }],
   ])('%s: the fence an editor writes back renders as the one it read', (_name, shorthand) => {
     const html = (spec: unknown) => renderToStaticMarkup(<>{renderSpec(spec, components)}</>);
     const written = collapse(expandShorthand(shorthand));

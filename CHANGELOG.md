@@ -40,8 +40,7 @@ the release commit.
   without an error. 0.1, the only version it took before, is dropped: `@vaneui/md/charts` does not load with
   it. 0.2 is left out because a `ScatterChart` with named axes stops the whole page there.
 - `expandShorthand` gives a list for a map with several components. It leaves a map in a prop as you wrote
-  it: `{ hero: { Card: "Hi" } }` had its `Card` turned into a component. And it turns a number, `true` or
-  `false` among the children into text.
+  it: `{ hero: { Card: "Hi" } }` had its `Card` turned into a component.
 - Tables and error cards no longer carry the class `my-4`. In an app with its own Tailwind build it made
   the space around them larger than around other blocks (36px, not 20px).
 - The document gets `noGap` from `defaultRendererTheme.mdDocument`, no longer from the renderer, so

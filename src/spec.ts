@@ -370,31 +370,12 @@ function expandComponent(head: string, value: unknown): Record<string, unknown> 
   return Object.fromEntries(entries);
 }
 
-/** `expandShorthand` with the numbers and booleans among the content as YAML read them. */
-function expandSpec(node: unknown): unknown {
+/** Turns shorthand (`Card primary: ...`) into component specs, a list for several. Numbers and booleans stay as read. */
+export function expandShorthand(node: unknown): unknown {
   if (Array.isArray(node)) return node.flatMap(expandItem);
   if (!isPlainObject(node)) return node;
   const nodes = expandItem(node);
   return nodes.length === 1 ? nodes[0] : nodes;
-}
-
-/** A node of an expanded spec, its content as text. */
-function withTextContent(node: unknown): unknown {
-  if (!isPlainObject(node)) return contentText(node) ?? node;
-  if (!("component" in node)) return node;
-  return Object.fromEntries(
-    Object.entries(node).map(([key, value]) => {
-      if (key !== "children" && key !== "text") return [key, value];
-      return [key, Array.isArray(value) ? value.map(withTextContent) : contentText(value) ?? value];
-    }),
-  );
-}
-
-/** Turns shorthand (`Card primary: ...`) into component specs: a list of them for several components. */
-export function expandShorthand(node: unknown): unknown {
-  const spec = expandSpec(node);
-  if (Array.isArray(spec)) return spec.map(withTextContent);
-  return isPlainObject(spec) ? withTextContent(spec) : spec;
 }
 
 export interface RenderSpecOptions {
@@ -416,7 +397,7 @@ export function renderSpec(
   const depth = options.depth ?? 0;
   if (depth > MAX_SPEC_DEPTH) return null;
   if (depth > 0) return renderNode(spec, registry, depth, key, sanitize);
-  const expanded = expandSpec(spec);
+  const expanded = expandShorthand(spec);
   if (!Array.isArray(expanded)) return renderNode(expanded, registry, depth, key, sanitize);
   return expanded.map((root, index) => renderNode(root, registry, depth, index, sanitize));
 }
