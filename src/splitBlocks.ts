@@ -1,7 +1,14 @@
 import { markdownTokens } from "./tags";
+import { withoutByteOrderMark } from "./tokenizer";
+
+export interface SplitBlocksOptions {
+  /** As the prop of `<Md>`: `false` reads `{% ... %}` as text. Default: `true`. */
+  tagSyntax?: boolean;
+}
 
 /** The source of each top-level block. The last one may be incomplete while the text streams in. */
-export function splitBlocks(src: string): string[] {
+export function splitBlocks(source: string, { tagSyntax }: SplitBlocksOptions = {}): string[] {
+  const src = withoutByteOrderMark(source);
   // Where each line starts and ends, with the line breaks the tokenizer counts.
   const lineStarts: number[] = [0];
   const lineEnds: number[] = [];
@@ -16,7 +23,7 @@ export function splitBlocks(src: string): string[] {
   // The first line of every block: a token that opens while no other block is open.
   const firstLines: number[] = [0];
   let depth = 0;
-  for (const token of markdownTokens(src)) {
+  for (const token of markdownTokens(src, { tagSyntax })) {
     const nesting = token.nesting ?? 0;
     const line = token.map?.[0];
     if (depth === 0 && nesting >= 0 && typeof line === "number" && line > firstLines[firstLines.length - 1] && line < lineCount) {

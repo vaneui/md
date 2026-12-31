@@ -9,7 +9,7 @@ export const MdErrorInline: React.FC<MdRendererBaseProps> = (props) => {
   const theme = rendererThemeOf(mdContext);
   return (
     <Text {...theme.mdErrorInline} {...rest} style={styleMap(style)} tag="span">
-      <Text tag="span" fontBold>Error:</Text> {children}
+      <Text {...theme.mdStrong} tag="span">Error:</Text> {children}
     </Text>
   );
 };

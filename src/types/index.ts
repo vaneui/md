@@ -1,16 +1,11 @@
 import React from "react";
-import type { Node } from "@markdoc/markdoc";
+import type { Node, Schema } from "@markdoc/markdoc";
 
 // Component type for Markdoc nodes
 export type MdComponent = React.FC<any>;
 
-// Configuration for each node type
-export interface MdNodeConfig {
-  render?: string;
-  attributes?: Record<string, { type: any; default?: any; required?: boolean }>;
-  children?: string[];
-  transform?: (node: any, config: any) => any;
-}
+/** Markdoc's own schema of a node: `render`, `attributes`, `children`, `transform`, `validate`. */
+export type MdNodeConfig = Schema;
 
 // Complete configuration for all nodes
 export interface MdNodesConfig {

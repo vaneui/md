@@ -2,6 +2,7 @@ import React from "react";
 import { Card } from "@vaneui/ui";
 import { rendererThemeOf, type HighlightFn, type MdRenderContext } from "../../renderContext";
 import type { MdRendererProps } from "../../rendererTheme";
+import { fenceSpec } from "../../fenceSpec";
 import { renderSpec } from "../../spec";
 import { MdError } from "../errors/MdError";
 import { styleMap } from "../../styleMap";
@@ -29,16 +30,16 @@ const childText = (children: unknown): string => {
 const renderCodeBlock = (
   content: string,
   language: string | undefined,
-  { style, ...rest }: Record<string, unknown>,
+  { style, meta, ...rest }: Record<string, unknown>,
   fenceProps: MdRendererProps | undefined,
   highlight?: HighlightFn,
 ) => (
   <Card {...fenceProps} {...rest} style={withBackground(style, highlight?.background)}>
     <div style={scroller} tabIndex={0} dir="ltr" role="group" aria-label={language ? `Code, ${language}` : "Code"}>
       {highlight ? (
-        highlight(content, language)
+        highlight(content, language, attributeText(meta))
       ) : (
-        <pre style={{ margin: 0, fontFamily: "monospace", fontSize: "0.875rem" }}>
+        <pre style={{ margin: 0 }}>
           <code className={language ? `language-${language}` : ""}>{content}</code>
         </pre>
       )}
@@ -67,8 +68,9 @@ export const MdFence: React.FC<unknown> = (props) => {
       return renderCodeBlock(content, language, rest, theme.mdFence, highlight);
     }
     try {
-      const spec = parser(content);
-      return <>{renderSpec(spec, registry, { sanitize })}</>;
+      const rendered = renderSpec(fenceSpec(content, parser), registry, { key: 0, sanitize });
+      // Always a list, so the first component stays mounted when a second one streams in.
+      return <>{Array.isArray(rendered) ? rendered : [rendered]}</>;
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       return (

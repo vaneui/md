@@ -8,6 +8,9 @@
 
   /* Smaller than the space above, so a heading stays with its text. */
   --md-after-heading-space: calc(var(--spacing) * 3);
+
+  /* The gap of a List between its items: more would tear one item apart and push it into the next. */
+  --md-item-space: calc(var(--spacing) * 2);
 }
 
 .vaneui-md > * + * {
@@ -29,4 +32,15 @@
 
 .vaneui-md > :first-child {
   margin-block-start: 0;
+}
+
+/* Around the blocks alone: the words of a tight item stay on their line, and the List spaces a nested list. */
+.vaneui-md .vaneui-md-item > * + :is(p, div, figure, pre, hr, table, section, article, h1, h2, h3, h4, h5, h6),
+.vaneui-md .vaneui-md-item > :is(p, div, figure, pre, hr, table, section, article, h1, h2, h3, h4, h5, h6) + * {
+  margin-block-start: var(--md-item-space);
+}
+
+/* The error of a frontmatter that cannot be read stands above the document. */
+.vaneui-md-frontmatter-error + .vaneui-md {
+  margin-block-start: var(--md-block-space);
 }

@@ -18,7 +18,7 @@ export interface ShikiHighlighterOptions {
 
 // Neither <pre> scrolls or takes focus: the code block around it does.
 const plain = (code: string, color: string | undefined, background: string | undefined): React.ReactNode => (
-  <pre style={{ margin: 0, fontFamily: "monospace", fontSize: "0.875rem", color, backgroundColor: background }}>
+  <pre style={{ margin: 0, color, backgroundColor: background }}>
     <code>{code}</code>
   </pre>
 );

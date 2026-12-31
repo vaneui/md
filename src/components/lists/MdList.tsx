@@ -12,10 +12,10 @@ export const MdList: React.FC<MdRendererBaseProps> = (props) => {
   } & Record<string, unknown>;
   const theme = rendererThemeOf(mdContext);
 
-  // Use the ordered attribute to determine list type. An ordered list keeps the number it starts at.
+  // A bullet list names no marker: a List draws a disc, and another marker on each level inside it.
   const listProps = ordered
     ? { listDecimal: true, ...(typeof start === "number" && Number.isInteger(start) ? { start } : {}) }
-    : { listDisc: true };
+    : {};
 
   return <List {...theme.mdList} {...rest} style={styleMap(style)} {...listProps}>{children}</List>;
 };

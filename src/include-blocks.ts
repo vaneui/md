@@ -1,4 +1,6 @@
-/** Finds fenced code line by line, as Markdoc reads it. The README says where the two differ. */
+import { COMMENT_CLOSE, COMMENT_OPEN, SHORTEST_COMMENT } from "./comments";
+
+/** Finds fenced code and comments line by line, as Markdoc reads them. docs/includes.md says where the two differ. */
 
 const TAB_STOP = 4;
 
@@ -26,6 +28,12 @@ export interface OpenFence {
 
 function isSpaceOrTab(char: string | undefined): boolean {
   return char === " " || char === "\t";
+}
+
+/** The first index from `index` on that holds no space or tab. */
+function afterSpaces(text: string, index: number): number {
+  while (isSpaceOrTab(text[index])) index++;
+  return index;
 }
 
 /** Column after `char` when it starts at `column`. */
@@ -139,12 +147,20 @@ function closePrefixOf(text: string, index: number): string {
   return prefix;
 }
 
-/** Reads a file one line at a time. `inFence` tells whether the last line was fenced code. */
+/** Reads a file one line at a time. `inFence` and `inComment` tell what the last line was. */
 export class BlockScanner {
   fence: OpenFence | null = null;
   inFence = false;
+  inComment = false;
 
-  private readonly containers: Container[] = [];
+  private containers: Container[] = [];
+  /** Index in `lines` of the line being scanned, and of the line the open comment ends on. */
+  private line = -1;
+  private commentEnd = -1;
+  /** For each line, the first one from there on that holds a `-->`. Made for the first comment that needs it. */
+  private closers: number[] | undefined;
+  /** A line outside the containers of the comments that end on the line `end`, so each line is read once. */
+  private outside = { end: -1, containers: "", line: -1 };
   /** The innermost container's last block is a paragraph that a line may continue lazily. */
   private paragraph = false;
 
@@ -170,33 +186,16 @@ export class BlockScanner {
   private breakChar = "";
   private breakFail = 0;
 
-  /** Returns where the line's own text starts: tabs before it can be expanded without changing its meaning. */
-  scan(text: string): number {
-    this.text = text;
-    this.pos = this.column = this.charColumn = 0;
-    this.quoteStart = this.quoteIndex = this.quoteCharColumn = 0;
-    this.wsFrom = -1;
-    this.breakFail = 0;
+  /** `lines` holds the whole file, since a `<!--` is a comment only when a `-->` follows it. */
+  constructor(private readonly lines: readonly string[]) {}
+
+  /** Reads the next line. Returns where its own text starts: tabs before it can be expanded without changing its meaning. */
+  scan(): number {
+    const text = this.lines[++this.line];
     const containers = this.containers;
 
     // 1. Continue the open containers.
-    let matched = 0;
-    for (; matched < containers.length; matched++) {
-      const container = containers[matched];
-      this.whitespace();
-      const blank = this.wsEnd === text.length;
-      if (container.quote) {
-        // Like markdown-it, a blockquote continues at a `>` indented any amount.
-        if (blank || text[this.wsEnd] !== ">") break;
-        this.passQuoteMarker();
-      } else if (blank) {
-        if (container.empty) break;
-      } else {
-        container.empty = false;
-        if (this.wsColumn - this.column < container.width) break;
-        this.consume(container.width);
-      }
-    }
+    const matched = this.continueContainers(text);
     const allMatched = matched === containers.length;
 
     // 2. A line outside a container of an open fence ends the fence: code has no lazy continuation lines.
@@ -214,6 +213,23 @@ export class BlockScanner {
       this.fence = null;
     }
     this.inFence = false;
+
+    this.inComment = this.line <= this.commentEnd;
+    let ownStart: number | undefined;
+    if (this.inComment) {
+      this.whitespace();
+      if (this.line < this.commentEnd) return this.wsEnd;
+      ownStart = this.wsEnd;
+      const rest = afterSpaces(text, text.indexOf(COMMENT_CLOSE) + COMMENT_CLOSE.length);
+      const end = this.commentFrom(rest, containers);
+      if (end !== undefined) this.commentEnd = end;
+      if (end !== undefined || rest === text.length) return ownStart;
+      // Text after the comment starts a block of its own, as if nothing stood before it.
+      this.inComment = false;
+      this.pos = rest;
+      this.charColumn = this.column;
+      this.wsFrom = -1;
+    }
 
     // 3. Containers the line does not continue close, unless it continues a paragraph lazily.
     if (!allMatched) {
@@ -264,7 +280,7 @@ export class BlockScanner {
     if (indent < 4) {
       const fence = fenceAt(text, index);
       if (fence) {
-        this.fence = { ...fence, indent: this.wsColumn - this.quoteStart, closePrefix: closePrefixOf(text, index) };
+        this.fence = { ...fence, indent: this.wsColumn - this.quoteStart, closePrefix: closePrefixOf(text, ownStart ?? index) };
         this.paragraph = false;
         return index;
       }
@@ -273,13 +289,82 @@ export class BlockScanner {
         return index;
       }
     }
-    // A paragraph takes in a line indented 4+ columns as text, even a tag.
-    if (!(this.paragraph && indent >= 4) && isTagLine(text, index)) {
-      this.paragraph = false;
-      return index;
+    // A paragraph takes in a line indented 4+ columns as text, even a tag or a comment.
+    if (!(this.paragraph && indent >= 4)) {
+      const commentEnd = this.commentFrom(index, containers);
+      if (commentEnd !== undefined) {
+        this.commentEnd = commentEnd;
+        this.inComment = true;
+      }
+      if (this.inComment || isTagLine(text, index)) {
+        this.paragraph = false;
+        return index;
+      }
     }
     this.paragraph = true;
     return index;
+  }
+
+  /** Moves past the markers of the open containers. Returns how many of them the line continues. */
+  private continueContainers(text: string): number {
+    this.text = text;
+    this.pos = this.column = this.charColumn = 0;
+    this.quoteStart = this.quoteIndex = this.quoteCharColumn = 0;
+    this.wsFrom = -1;
+    this.breakFail = 0;
+    let matched = 0;
+    for (; matched < this.containers.length; matched++) {
+      const container = this.containers[matched];
+      this.whitespace();
+      const blank = this.wsEnd === text.length;
+      if (container.quote) {
+        // Like markdown-it, a blockquote continues at a `>` indented any amount.
+        if (blank || text[this.wsEnd] !== ">") break;
+        this.passQuoteMarker();
+      } else if (blank) {
+        if (container.empty) break;
+      } else {
+        container.empty = false;
+        if (this.wsColumn - this.column < container.width) break;
+        this.consume(container.width);
+      }
+    }
+    return matched;
+  }
+
+  /** The line on which the comments from `index` on end, or `undefined` when text follows them or none starts there. */
+  private commentFrom(index: number, containers: readonly Container[]): number | undefined {
+    const { text } = this;
+    let at = index;
+    while (text.startsWith(COMMENT_OPEN, at)) {
+      const close = text.indexOf(COMMENT_CLOSE, at + SHORTEST_COMMENT);
+      if (close < 0) return this.closingLine(containers);
+      at = afterSpaces(text, close + COMMENT_CLOSE.length);
+    }
+    return at > index && at === text.length ? this.line : undefined;
+  }
+
+  /** The next line with a `-->`, unless a line before it is outside `containers`. */
+  private closingLine(containers: readonly Container[]): number | undefined {
+    const { lines } = this;
+    if (!this.closers) {
+      this.closers = new Array<number>(lines.length + 1).fill(lines.length);
+      for (let i = lines.length - 1; i >= 0; i--) this.closers[i] = lines[i].includes(COMMENT_CLOSE) ? i : this.closers[i + 1];
+    }
+    const end = this.closers[this.line + 1];
+    if (end === lines.length) return undefined;
+    if (containers.length === 0) return end;
+    const key = containers.map((container) => (container.quote ? ">" : container.width)).join();
+    const { outside } = this;
+    if (outside.end === end && outside.containers === key && outside.line > this.line) return undefined;
+    const ahead = new BlockScanner([]);
+    ahead.containers = containers.map((container) => ({ ...container, empty: false }));
+    for (let line = this.line + 1; line <= end; line++) {
+      if (ahead.continueContainers(lines[line]) === containers.length) continue;
+      this.outside = { end, containers: key, line };
+      return undefined;
+    }
+    return end;
   }
 
   /** As in markdown-it, the first blockquote from `first` on decides: does this line end the lazy paragraph? */
@@ -287,8 +372,9 @@ export class BlockScanner {
     this.whitespace();
     const text = this.text;
     const index = this.wsEnd;
-    if (index === text.length || isTagLine(text, index)) return true;
     const containers = this.containers;
+    if (index === text.length || isTagLine(text, index)) return true;
+    if (this.commentFrom(index, containers.slice(0, first)) !== undefined) return true;
     let decider = first;
     while (decider < containers.length && !containers[decider].quote) decider++;
     // It disregards a block indented 4+ columns, unless a further blockquote decides again.

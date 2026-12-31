@@ -18,7 +18,7 @@ export interface ComponentSpec {
 
 export type ComponentRegistry = Record<string, React.ComponentType<any>>;
 
-const SHORTHAND_HEAD = /^[A-Z]/;
+const SHORTHAND_KEY = /^\s*[A-Z]/;
 
 // A fence's props come from untrusted YAML: an always-on floor drops what can run script or make React throw.
 
@@ -317,42 +317,67 @@ export function sanitizeSpecProps(
   return safe;
 }
 
-export function expandShorthand(node: unknown): unknown {
-  if (node == null || typeof node !== "object") return node;
-  if (Array.isArray(node)) return node.map(expandShorthand);
+/** Whether a map's key names a component: `Card`, `Title xl`. No prop of a component starts with a capital. */
+const isComponentKey = (key: string): boolean => SHORTHAND_KEY.test(key);
+
+/** Content as text. YAML reads a bare `5` or `true` as a number or a boolean, which the author wrote as text. */
+function contentText(value: unknown): string | undefined {
+  if (typeof value === "string") return value;
+  if (typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) return String(value);
+  return undefined;
+}
+
+/** The nodes one item of a list stands for: a map holds one for each key that names a component. */
+function expandItem(item: unknown): unknown[] {
+  if (Array.isArray(item)) return item.flatMap(expandItem);
   // A class instance stays as it is: walked as a map, a date would become `{}`.
+  if (!isPlainObject(item)) return [contentText(item) ?? item];
+  if ("component" in item) return [Object.fromEntries(expandProps(item))];
+  const components = Object.entries(item).filter(([key]) => isComponentKey(key));
+  return components.length > 0 ? components.map(([key, value]) => expandComponent(key, value)) : [item];
+}
+
+/** The children `value` stands for: text, or a list of nodes. Anything else is no content and stays as it is. */
+function expandContent(value: unknown): unknown {
+  return Array.isArray(value) || isPlainObject(value) ? expandItem(value) : contentText(value) ?? value;
+}
+
+/** The entries of a component's map. Only its content is expanded: a prop may hold data with capital keys. */
+function expandProps(map: Record<string, unknown>): [string, unknown][] {
+  const entries = Object.entries(map).map(([key, value]): [string, unknown] =>
+    key === "children" ? [key, expandContent(value)] : key === "text" ? [key, contentText(value) ?? value] : [key, value],
+  );
+  if (!entries.some(([key]) => isComponentKey(key))) return entries;
+  const props: [string, unknown][] = [];
+  const children: unknown[] = [];
+  for (const [key, value] of entries) {
+    if (isComponentKey(key)) children.push(expandComponent(key, value));
+    else if (key === "children" || key === "text") children.push(...(Array.isArray(value) ? value : [value]));
+    else props.push([key, value]);
+  }
+  return [...props, ["children", children]];
+}
+
+/** `Card primary: value` as a spec. */
+function expandComponent(head: string, value: unknown): Record<string, unknown> {
+  const [component, ...flags] = head.trim().split(/\s+/);
+  const entries: [string, unknown][] = [["component", component], ...flags.map((flag): [string, unknown] => [flag, true])];
+  if (isPlainObject(value) && !("component" in value)) {
+    entries.push(...expandProps(value));
+  } else {
+    const content = expandContent(value);
+    if (typeof content === "string" || Array.isArray(content)) entries.push(["children", content]);
+  }
+  // Not by assignment, which would read a `__proto__` key as the prototype.
+  return Object.fromEntries(entries);
+}
+
+/** Turns shorthand (`Card primary: ...`) into component specs: a list of them for several components. */
+export function expandShorthand(node: unknown): unknown {
+  if (Array.isArray(node)) return node.flatMap(expandItem);
   if (!isPlainObject(node)) return node;
-
-  const obj = node as Record<string, unknown>;
-  const entries = Object.entries(obj);
-
-  if ("component" in obj) {
-    return Object.fromEntries(entries.map(([k, v]) => [k, expandShorthand(v)]));
-  }
-
-  if (entries.length === 1) {
-    const [key, value] = entries[0];
-    const tokens = key.trim().split(/\s+/);
-    if (tokens.length > 0 && SHORTHAND_HEAD.test(tokens[0])) {
-      const [component, ...flags] = tokens;
-      const spec: Record<string, unknown> = { component };
-      for (const flag of flags) spec[flag] = true;
-
-      if (value == null) {
-        // No content
-      } else if (typeof value === "string") {
-        spec.children = value;
-      } else if (Array.isArray(value)) {
-        spec.children = value.map(expandShorthand);
-      } else if (isPlainObject(value)) {
-        Object.assign(spec, expandShorthand(value));
-      }
-      // Any other value (a number, a boolean, a class instance) gives no content.
-      return spec;
-    }
-  }
-
-  return Object.fromEntries(entries.map(([k, v]) => [k, expandShorthand(v)]));
+  const nodes = expandItem(node);
+  return nodes.length === 1 ? nodes[0] : nodes;
 }
 
 export interface RenderSpecOptions {
@@ -364,6 +389,7 @@ export interface RenderSpecOptions {
   sanitize?: SanitizePolicy;
 }
 
+/** Renders a spec with the components of `registry`. A list, or a map of several components, gives a list. */
 export function renderSpec(
   spec: unknown,
   registry: ComponentRegistry,
@@ -372,10 +398,22 @@ export function renderSpec(
   const { key, sanitize } = options;
   const depth = options.depth ?? 0;
   if (depth > MAX_SPEC_DEPTH) return null;
-  if (depth === 0) spec = expandShorthand(spec);
-  if (spec == null) return null;
-  if (typeof spec === "string") return spec;
-  if (typeof spec !== "object" || Array.isArray(spec)) return null;
+  if (depth > 0) return renderNode(spec, registry, depth, key, sanitize);
+  const expanded = expandShorthand(spec);
+  if (!Array.isArray(expanded)) return renderNode(expanded, registry, depth, key, sanitize);
+  return expanded.map((root, index) => renderNode(root, registry, depth, index, sanitize));
+}
+
+function renderNode(
+  spec: unknown,
+  registry: ComponentRegistry,
+  depth: number,
+  key: React.Key | undefined,
+  sanitize: SanitizePolicy | undefined,
+): React.ReactNode {
+  const ownText = contentText(spec);
+  if (ownText !== undefined) return ownText;
+  if (typeof spec !== "object" || spec === null || Array.isArray(spec)) return null;
 
   const obj = spec as ComponentSpec;
   if (typeof obj.component !== "string") return null;
@@ -410,6 +448,11 @@ export function renderSpec(
   return React.createElement(Component, { ...safeProps, key: reactKey }, resolvedChildren);
 }
 
+/** Collapses a component spec. Anything else among the children, such as text, stays as it is. */
+function collapseNode(node: unknown): unknown {
+  return isPlainObject(node) && typeof node.component === "string" ? collapseShorthand(node as ComponentSpec) : node;
+}
+
 /** Inverse of `expandShorthand`, so an editor can write a tree back as a `vaneui` fence. */
 export function collapseShorthand(spec: ComponentSpec): Record<string, unknown> {
   const { component, id, text, children, ...props } = spec;
@@ -422,15 +465,7 @@ export function collapseShorthand(spec: ComponentSpec): Record<string, unknown> 
   }
   const head = [component, ...flags].join(" ");
 
-  const collapsedChildren = Array.isArray(children)
-    ? children.map((c) => collapseShorthand(c as ComponentSpec))
-    : children;
-  const content =
-    collapsedChildren !== undefined
-      ? collapsedChildren
-      : typeof text === "string"
-        ? text
-        : undefined;
+  const content: unknown = children === undefined ? text : Array.isArray(children) ? children.map(collapseNode) : collapseNode(children);
 
   // No non-boolean props and no id → pure shorthand (bare value).
   if (Object.keys(nonBool).length === 0 && id == null) {

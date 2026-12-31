@@ -53,7 +53,7 @@ function containsLink(node: RenderableTreeNode): boolean {
 /** Everything but letters, combining marks and digits of any script, `_`, whitespace and `-`. */
 const NOT_SLUG_CHARACTER = /[^\p{L}\p{M}\p{N}_\s-]/gu;
 
-/** GitHub-style. Keeps the letters and digits of every script. */
+/** Lower case, punctuation dropped, whitespace and `_` as one `-`. Keeps the letters of every script. */
 function slugify(value: string): string {
   return value
     .toLowerCase()
@@ -66,7 +66,7 @@ function slugify(value: string): string {
 export interface HeadingAnchorsOptions {
   /** Heading render name to match. Default `"MdHeading"`. */
   name?: string;
-  /** Makes the id from the heading's text. Default: GitHub-style. Repeats still get `-1`, `-2`. */
+  /** Makes the id from the heading's text. Default: lower case, words joined by `-`. Repeats get `-1`, `-2`. */
   slug?: (text: string) => string;
   /** Wraps the heading in a link to itself, unless it already holds a link. Default: false. */
   link?: boolean;
