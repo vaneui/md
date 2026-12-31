@@ -112,7 +112,7 @@ Ordered list:
     ['at the top level', '0. zero\n1. one', 'ol'],
     ['with ")" markers', '0) zero\n1) one', 'ol'],
     ['a loose list', '0. zero\n\n1. one', 'ol'],
-    ['nested', '1. one\n   0. zero\n   1. one', 'ol ol'],
+    ['nested', '1. one\n\n   0. zero\n   1. one', 'ol ol'],
     ['in a quote', '> 0. zero\n> 1. one', 'ol'],
     ['in a partial', '{% partial file="list" /%}', 'ol'],
     ['written 000.', '000. zero\n001. one', 'ol'],
